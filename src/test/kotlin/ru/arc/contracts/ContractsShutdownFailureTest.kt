@@ -86,11 +86,11 @@ private fun failedTerminalRepository(failure: Throwable): CachedRepository<Clean
     ).apply { markDirty(CleanupRecord("pending")) }
 }
 
-private fun withContractsManager(block: (MutableSet<String>, PaperRedisClient) -> Unit) {
+internal fun withContractsManager(leaderServer: String = "test-server", block: (MutableSet<String>, PaperRedisClient) -> Unit) {
     MockBukkitTestRuntime.open().use { paper ->
         val root = Files.createTempDirectory("contracts-shutdown-failure")
         Files.createDirectories(root.resolve("modules"))
-        Files.writeString(root.resolve("modules/contracts.yml"), "enabled: true\nmode: observe\nleader-server: test-server\n")
+        Files.writeString(root.resolve("modules/contracts.yml"), "enabled: true\nmode: observe\nleader-server: $leaderServer\n")
         val channels = linkedSetOf<String>()
         val redis = mockk<PaperRedisClient>(relaxed = true)
         every { redis.loadMap(any()) } returns CompletableFuture.completedFuture(emptyMap())

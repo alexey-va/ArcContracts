@@ -5,10 +5,14 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.clearMocks
+import io.mockk.every
+import io.mockk.just
 import io.mockk.mockkObject
+import io.mockk.Runs
 import io.mockk.spyk
 import io.mockk.unmockkObject
 import io.mockk.verify
+import java.util.concurrent.CompletableFuture
 
 class ContractSubmissionJournalAuditCacheTest : StringSpec({
     val definition = ResourceContractDefinition(
@@ -34,6 +38,47 @@ class ContractSubmissionJournalAuditCacheTest : StringSpec({
             definition, ResourceContractState.empty(definition), "audit-submission", "player-1", 8, 1_500L,
         ) as ContractSubmissionPlan.Accepted
         return ContractSubmissionJournalEngine.prepare(definition, plan, payloads, 1_500L)
+    }
+
+    "replica read models reuse the audit and reserve only uncommitted submissions for the visible window" {
+        val now = System.currentTimeMillis()
+        val current = definition.copy(windowStartsAt = now - 60_000L, windowEndsAt = now + 60_000L)
+        val previous = definition.copy(windowStartsAt = now - 180_000L, windowEndsAt = current.windowStartsAt)
+        val quoteAt = current.windowStartsAt + 1
+        fun plan(id: String, order: ResourceContractDefinition) = ResourceContractEngine.plan(
+            order, ResourceContractState.empty(order), id, "player-1", 8, order.windowStartsAt + 1,
+        ) as ContractSubmissionPlan.Accepted
+        fun journal(order: ResourceContractDefinition, plan: ContractSubmissionPlan.Accepted) =
+            ContractSubmissionJournalEngine.prepare(order, plan, listOf(payload()), plan.plannedAt)
+
+        val pending = journal(current, plan("pending", current))
+        val cancelled = ContractSubmissionJournalEngine.cancelPrepared(journal(current, plan("cancelled", current)), "cancelled", now)
+        val committedPlan = plan("committed", current)
+        val committed = ResourceContractEngine.commit(current, ResourceContractState.empty(current), committedPlan, now)
+        val state = ResourceContractRecord(ResourceContractRecord.stateId(current.id, current.windowStartsAt), committed.state, current)
+        val records = listOf(pending, cancelled, journal(current, committedPlan), journal(previous, plan("previous", previous)))
+
+        withContractsManager(leaderServer = "spawn") { _, redis ->
+            every { anyConstructed<ContractSelectionRuntime>().start() } just Runs
+            every { redis.loadMap("arc.contracts.v1") } returns CompletableFuture.completedFuture(mapOf(state.id() to gson.toJson(state)))
+            every { redis.loadMap("arc.contract-submissions.v1") } returns CompletableFuture.completedFuture(
+                records.associate { it.id() to gson.toJson(it) },
+            )
+            ContractsManager.init()
+            mockkObject(ContractMarketPricing)
+            try {
+                repeat(2) { ContractsManager.refreshReadModels() }
+                val view = ContractsManager.currentViews().single()
+                view.acceptedQuantity shouldBe committedPlan.acceptedQuantity
+                view.reservedQuantity shouldBe pending.acceptedQuantity
+                view.reservedMinor shouldBe pending.payoutMinor
+                view.contributors shouldBe 1
+                ContractsManager.journalSummary().totalRecords shouldBe 4
+                verify(exactly = 3) { ContractMarketPricing.payoutMinor(current, 0L, 8L, quoteAt, any()) }
+            } finally {
+                unmockkObject(ContractMarketPricing)
+            }
+        }
     }
 
     "unchanged refresh skips validation payload decode and historical pricing while advancing age" {

@@ -638,8 +638,11 @@ object ContractsManager {
             ?: definition
 
     /** Counts overlapping windows including retired catalog entries, never only visible orders. */
-    private fun remainingWeeklyBudget(now: Long): Long = ContractRotation.remainingBudget(
-        configRef.get()?.serverWeeklyBudgetMinor ?: 0L, repo?.allNow().orEmpty(), journalRepo?.allNow().orEmpty(), now,
+    private fun remainingWeeklyBudget(
+        now: Long,
+        journals: List<ContractSubmissionJournalRecord> = journalRepo?.allNow().orEmpty(),
+    ): Long = ContractRotation.remainingBudget(
+        configRef.get()?.serverWeeklyBudgetMinor ?: 0L, repo?.allNow().orEmpty(), journals, now,
     )
 
     @JvmStatic
@@ -1043,15 +1046,17 @@ object ContractsManager {
         else runtime.copy(view = runtime.view.copy(status = ContractStatus.EXPIRED.label))
     }
 
-    private fun calculateRuntimeViews(now: Long): List<RuntimeResourceContractView> {
+    private fun calculateRuntimeViews(now: Long, journals: List<ContractSubmissionJournalRecord>): List<RuntimeResourceContractView> {
         val config = configRef.get() ?: return emptyList()
         val currentRepo = repo
+        val activeByState = journals.filterNot { it.isTerminal() }
+            .groupBy { ResourceContractRecord.stateId(it.contractId, it.contractWindowStartsAt) }
         return currentDefinitions(config, now).map(::frozenDefinition).map { definition ->
             val record =
                 currentRepo?.getNow(ResourceContractRecord.stateId(definition.id, definition.windowStartsAt))
                     ?: ResourceContractRecord.empty(definition)
             val state = record.validatedAgainst(definition).state
-            val reservations = activeReservations(definition, state)
+            val reservations = activeReservations(activeByState[record.stateId].orEmpty(), state)
             val reservedQuantity = reservations.fold(0L) { total, reservation -> Math.addExact(total, reservation.quantity) }
             val reservedMinor = reservations.fold(0L) { total, reservation -> Math.addExact(total, reservation.payoutMinor) }
             val effectiveStatus =
@@ -1096,7 +1101,7 @@ object ContractsManager {
     @JvmStatic
     fun summary(): Map<String, Any?> = readSummary
 
-    private fun calculateSummary(): Map<String, Any?> {
+    private fun calculateSummary(journals: List<ContractSubmissionJournalRecord>): Map<String, Any?> {
         val config = configRef.get()
         val views = currentViews()
         val currentSeasonState = seasonState()
@@ -1113,7 +1118,7 @@ object ContractsManager {
             "seasonTrophyEnabled" to seasonTrophyEnabled(),
             "seasonDungeonRewardsEnabled" to seasonDungeonRewardsEnabled(),
             "serverWeeklyBudgetMinor" to (config?.serverWeeklyBudgetMinor ?: 0L),
-            "remainingWeeklyBudgetMinor" to remainingWeeklyBudget(System.currentTimeMillis()),
+            "remainingWeeklyBudgetMinor" to remainingWeeklyBudget(System.currentTimeMillis(), journals),
             "selection" to selectionRuntime?.summary(System.currentTimeMillis()),
             "salesWorld" to "rc_origin_spawn",
             "salesEntry" to "gui",
@@ -1376,10 +1381,13 @@ object ContractsManager {
 
     /** Worker-only; ready getters never validate or decode persisted item payloads. */
     internal fun refreshReadModels() {
-        readViews = calculateRuntimeViews(System.currentTimeMillis())
-        readJournal = journalRepo?.let { journalAuditCache.summarize(it.allNow(), System.currentTimeMillis()) }
+        val now = System.currentTimeMillis()
+        val records = journalRepo?.allNow()
+        val journal = records?.let { journalAuditCache.summarize(it, now) }
             ?: ContractSubmissionJournalSummary.unavailable()
-        readSummary = calculateSummary()
+        readViews = calculateRuntimeViews(now, records.orEmpty())
+        readJournal = journal
+        readSummary = calculateSummary(records.orEmpty())
         publishPreparedMetrics()
     }
 
@@ -1815,12 +1823,10 @@ object ContractsManager {
     }
 
     private fun activeReservations(
-        definition: ResourceContractDefinition,
+        validatedJournals: List<ContractSubmissionJournalRecord>,
         state: ResourceContractState,
     ): List<ContractQuotaReservation> =
-        journalRepo?.allNow().orEmpty().asSequence()
-            .filter { it.contractId == definition.id && it.contractWindowStartsAt == definition.windowStartsAt }
-            .map { it.validated() }
+        validatedJournals.asSequence()
             .mapNotNull { it.quotaReservation() }
             .onEach { reservation ->
                 state.recentReceipts[reservation.submissionId]?.let { receipt ->
