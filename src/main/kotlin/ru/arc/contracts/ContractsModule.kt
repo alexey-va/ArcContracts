@@ -1046,17 +1046,18 @@ object ContractsManager {
         else runtime.copy(view = runtime.view.copy(status = ContractStatus.EXPIRED.label))
     }
 
-    private fun calculateRuntimeViews(now: Long, journals: List<ContractSubmissionJournalRecord>): List<RuntimeResourceContractView> {
+    private fun calculateRuntimeViews(
+        now: Long,
+        journalsFor: (ResourceContractRecord) -> List<ContractSubmissionJournalRecord>,
+    ): List<RuntimeResourceContractView> {
         val config = configRef.get() ?: return emptyList()
         val currentRepo = repo
-        val activeByState = journals.filterNot { it.isTerminal() }
-            .groupBy { ResourceContractRecord.stateId(it.contractId, it.contractWindowStartsAt) }
         return currentDefinitions(config, now).map(::frozenDefinition).map { definition ->
             val record =
                 currentRepo?.getNow(ResourceContractRecord.stateId(definition.id, definition.windowStartsAt))
                     ?: ResourceContractRecord.empty(definition)
             val state = record.validatedAgainst(definition).state
-            val reservations = activeReservations(activeByState[record.stateId].orEmpty(), state)
+            val reservations = activeReservations(journalsFor(record), state)
             val reservedQuantity = reservations.fold(0L) { total, reservation -> Math.addExact(total, reservation.quantity) }
             val reservedMinor = reservations.fold(0L) { total, reservation -> Math.addExact(total, reservation.payoutMinor) }
             val effectiveStatus =
@@ -1383,9 +1384,20 @@ object ContractsManager {
     internal fun refreshReadModels() {
         val now = System.currentTimeMillis()
         val records = journalRepo?.allNow()
-        val journal = records?.let { journalAuditCache.summarize(it, now) }
-            ?: ContractSubmissionJournalSummary.unavailable()
-        readViews = calculateRuntimeViews(now, records.orEmpty())
+        val journal = try {
+            records?.let { journalAuditCache.summarize(it, now) } ?: ContractSubmissionJournalSummary.unavailable()
+        } catch (failure: RuntimeException) {
+            // A broken historical record blocks the network audit. Open boards still validate their own windows.
+            readViews = calculateRuntimeViews(now) { contract ->
+                records.orEmpty().filter {
+                    it.contractId == contract.state.contractId && it.contractWindowStartsAt == contract.state.windowStartsAt
+                }.onEach { it.validated() }
+            }
+            throw failure
+        }
+        val activeByState = records.orEmpty().asSequence().filterNot { it.isTerminal() }
+            .groupBy { ResourceContractRecord.stateId(it.contractId, it.contractWindowStartsAt) }
+        readViews = calculateRuntimeViews(now) { activeByState[it.stateId].orEmpty() }
         readJournal = journal
         readSummary = calculateSummary(records.orEmpty())
         publishPreparedMetrics()

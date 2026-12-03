@@ -1,6 +1,7 @@
 package ru.arc.contracts
 
 import com.google.gson.Gson
+import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -9,10 +10,14 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockkObject
 import io.mockk.Runs
+import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.unmockkObject
 import io.mockk.verify
+import kotlinx.coroutines.runBlocking
+import ru.arc.redis.ChannelListener
 import java.util.concurrent.CompletableFuture
+import kotlin.time.Duration.Companion.seconds
 
 class ContractSubmissionJournalAuditCacheTest : StringSpec({
     val definition = ResourceContractDefinition(
@@ -59,6 +64,9 @@ class ContractSubmissionJournalAuditCacheTest : StringSpec({
         val records = listOf(pending, cancelled, journal(current, committedPlan), journal(previous, plan("previous", previous)))
 
         withContractsManager(leaderServer = "spawn") { _, redis ->
+            val channel = "arc.contract-submissions.v1.update"
+            val updates = slot<ChannelListener>()
+            every { redis.registerChannelUnique(channel, capture(updates)) } just Runs
             every { anyConstructed<ContractSelectionRuntime>().start() } just Runs
             every { redis.loadMap("arc.contracts.v1") } returns CompletableFuture.completedFuture(mapOf(state.id() to gson.toJson(state)))
             every { redis.loadMap("arc.contract-submissions.v1") } returns CompletableFuture.completedFuture(
@@ -78,6 +86,33 @@ class ContractSubmissionJournalAuditCacheTest : StringSpec({
             } finally {
                 unmockkObject(ContractMarketPricing)
             }
+
+            fun replicate(record: ContractSubmissionJournalRecord, corrupt: Boolean = false) {
+                val data = gson.toJsonTree(record).asJsonObject
+                if (corrupt) data.getAsJsonArray("itemPayloads")[0].asJsonObject.addProperty("serializedSha256", "0".repeat(64))
+                val message = mapOf("type" to "UPDATE", "id" to record.id(), "data" to data.toString())
+                updates.captured.consume(channel, gson.toJson(message), "spawn")
+            }
+            fun awaitViews(reserved: Long, error: String?) = runBlocking {
+                eventually(5.seconds) {
+                    runCatching { ContractsManager.refreshReadModels() }.exceptionOrNull()?.message shouldBe error
+                    ContractsManager.currentViews().single().reservedQuantity shouldBe reserved
+                }
+            }
+            val digestMismatch = "Escrow item payload digest mismatch"
+            val oldTerminal = ContractSubmissionJournalEngine.cancelPrepared(records.last(), "cancelled", now)
+            replicate(oldTerminal, corrupt = true)
+            awaitViews(8L, digestMismatch)
+            val next = journal(current, plan("next", current))
+            replicate(next)
+            awaitViews(16L, digestMismatch)
+            replicate(oldTerminal)
+            awaitViews(16L, null)
+            val currentTerminal = ContractSubmissionJournalEngine.cancelPrepared(next, "cancelled", now)
+            replicate(currentTerminal, corrupt = true)
+            awaitViews(16L, digestMismatch)
+            replicate(currentTerminal)
+            awaitViews(8L, null)
         }
     }
 
