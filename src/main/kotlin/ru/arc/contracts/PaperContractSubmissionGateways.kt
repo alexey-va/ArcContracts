@@ -95,7 +95,14 @@ internal object PaperContractItems {
     fun isPlainExact(stack: ItemStack, material: Material, itemKey: String): Boolean =
         matchesKey(itemKey, stack.type.key.toString()) &&
             (itemKey == ANY_RAW_FISH || stack.type == material) &&
-            stack.isSimilar(ItemStack(stack.type, stack.amount))
+            isPlain(stack)
+
+    fun isPlain(stack: ItemStack): Boolean = stack.isSimilar(ItemStack(stack.type, stack.amount))
+
+    fun matchingOrders(offered: ItemStack, orders: List<ResourceContractPlayerView>) = orders.filter { view ->
+        val key = view.contract.itemKey
+        material(key)?.let { isPlainExact(offered, it, key) } == true
+    }
 
     fun matchesKey(orderKey: String, stackKey: String): Boolean =
         if (orderKey == ANY_RAW_FISH) stackKey in rawFishKeys else orderKey == stackKey

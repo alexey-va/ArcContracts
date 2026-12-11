@@ -11,6 +11,11 @@ class ContractNpcAccessListener : Listener {
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     fun onNpcRightClick(event: NPCRightClickEvent) {
         val player = event.clicker
+        // Mateo's shift belongs to ArcOrigin, regardless of listener registration order.
+        if (player.isSneaking && ContractOriginGate.groupForNpc(event.npc.id) == "food_orders") {
+            ContractOriginGate.revoke(player.uniqueId)
+            return
+        }
         // The existing Citizens CommandTrait opens the GUI after this event.
         // Grant first so that command remains a harmless follow-up bridge.
         ContractOriginGate.grantFromNpcClick(player, event.npc)

@@ -82,13 +82,7 @@ class ContractWeeklyLeaderboardGuiTest {
         val last = ContractWeeklyLeaderboardGui.screen(player, "food_orders", 2, 1, loaded.copy(page = 1), false)
         last.buttons.map { it.id.value } shouldBe listOf("weekly_top_desk", "weekly_top_refresh", "weekly_top_previous")
         last.body.joinToString { plain.serialize(it.text) }.contains("Supplier_9") shouldBe true
-        exportContractPreview("weekly-top", mapOf(
-            "title" to previewText(screen.title),
-            "body" to screen.body.map { mapOf("text" to previewText(it.text), "width" to it.width) },
-            "buttons" to screen.buttons.map { mapOf("label" to previewText(it.label), "tooltip" to previewText(it.tooltip), "width" to it.width) },
-            "columns" to screen.columns,
-            "glyphs" to previewGlyphs(screen.body.map { it.text }),
-        ))
+        exportContractDialog("weekly-top", screen)
     }
 
     @Test
@@ -135,6 +129,14 @@ class ContractWeeklyLeaderboardGuiTest {
 
 internal fun previewText(component: Component): String = LegacyComponentSerializer.builder()
     .character('§').hexColors().useUnusualXRepeatedCharacterHexFormat().build().serialize(component)
+
+internal fun exportContractDialog(name: String, screen: PaperDialogScreen) = exportContractPreview(name, mapOf(
+    "title" to previewText(screen.title),
+    "body" to screen.body.map { mapOf("text" to previewText(it.text), "width" to it.width) },
+    "buttons" to screen.buttons.map { mapOf("label" to previewText(it.label), "tooltip" to previewText(it.tooltip), "width" to it.width) },
+    "columns" to screen.columns,
+    "glyphs" to previewGlyphs(screen.body.map { it.text }),
+))
 
 private fun previewGlyphs(components: List<Component>): List<Map<String, String>> {
     val glyphs = linkedMapOf<String, String>()

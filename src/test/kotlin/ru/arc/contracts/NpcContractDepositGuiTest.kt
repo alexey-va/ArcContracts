@@ -7,12 +7,19 @@ import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.unmockkObject
+import io.mockk.verify
 import kotlinx.coroutines.runBlocking
+import net.citizensnpcs.api.CitizensAPI
+import net.citizensnpcs.api.event.NPCRightClickEvent
+import net.citizensnpcs.api.npc.NPC
+import net.citizensnpcs.api.npc.NPCRegistry
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.TranslatableComponent
+import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Material
+import org.bukkit.entity.Villager
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
@@ -29,6 +36,7 @@ import ru.arc.core.Tasks
 import ru.arc.paper.playerstate.NativePaperPlayerDataPersistence
 import ru.arc.paper.player.PaperOfflinePlayerData
 import ru.arc.paper.testing.MockBukkitTestRuntime
+import ru.arc.paper.menu.PaperDialogClickContext
 import ru.arc.paper.menu.PaperDialogScreen
 import java.nio.file.Files
 import java.nio.file.Path
@@ -89,6 +97,162 @@ class NpcContractDepositGuiTest {
         override fun sharedRedisAvailable(): Boolean = false
         override fun sharedRedisGeneration(): Long = 0L
         override fun commandText(key: String, fallback: String): Component = Component.text(fallback)
+    }
+
+    @Test
+    fun `Mateo grants a nearby food desk only on a completed ordinary click`() {
+        paper.createSimplePlugin("Citizens")
+        val spawn = paper.addSimpleWorld(ContractOriginGate.ORIGIN_WORLD)
+        val player = paper.addPlayer("Buyer")
+        val anchor = spawn.spawnLocation
+        val actor = mockk<Villager> {
+            every { world } returns spawn
+            every { location } returns anchor
+        }
+        val mateo = mockk<NPC> {
+            every { id } returns 439
+            every { isSpawned } returns true
+            every { entity } returns actor
+        }
+        val registry = mockk<NPCRegistry> { every { getById(439) } returns mateo }
+        val listener = ContractNpcAccessListener()
+        mockkStatic(CitizensAPI::class)
+        mockkObject(NpcContractDepositGui)
+        try {
+            every { CitizensAPI.getNPCRegistry() } returns registry
+            every { NpcContractDepositGui.open(player, "food_orders", 0) } returns Unit
+            fun click(cancel: Boolean = false) {
+                val event = NPCRightClickEvent(mateo, player)
+                listener.onNpcRightClick(event)
+                event.isCancelled = cancel
+                listener.revokeCancelledNpcClick(event)
+            }
+            player.teleport(anchor)
+            ContractOriginGate.canSubmit(player, "food_orders") shouldBe false
+            click()
+            ContractOriginGate.canSubmit(player, "food_orders") shouldBe true
+            ContractOriginGate.canSubmit(player, "forge_orders") shouldBe false
+            player.isSneaking = true
+            click()
+            ContractOriginGate.canSubmit(player, "food_orders") shouldBe false
+            player.isSneaking = false
+            click(cancel = true)
+            ContractOriginGate.canSubmit(player, "food_orders") shouldBe false
+            player.teleport(anchor.clone().add(4.51, 0.0, 0.0))
+            click()
+            ContractOriginGate.canSubmit(player, "food_orders") shouldBe false
+            verify(exactly = 1) { NpcContractDepositGui.open(player, "food_orders", 0) }
+        } finally {
+            ContractOriginGate.revoke(player.uniqueId)
+            unmockkObject(NpcContractDepositGui)
+            unmockkStatic(CitizensAPI::class)
+        }
+    }
+
+    @Test
+    fun `hand search follows plain item rules and rechecks the order without opening a remote desk`() {
+        val player = server.addPlayer("Reader")
+        val plain = PlainTextComponentSerializer.plainText()
+        val context = mockk<PaperDialogClickContext>()
+        every { context.player } returns player
+        val screens = mutableListOf<PaperDialogScreen>()
+        fun press(id: String) = screens.last().buttons.single { it.id.value == "contracts_$id" }.onClick.handle(context)
+        fun body() = screens.last().body.joinToString("\n") { plain.serialize(it.text) }
+        val commands = ContractsCommands(server.servicesManager)
+        val cod = foodOrder(10, "food_cod", "minecraft:cod", "Сырая треска")
+        val fish = foodOrder(10, "food_fish", PaperContractItems.ANY_RAW_FISH, "Любая сырая рыба")
+        val expired = cod.copy(contract = cod.contract.copy(id = "expired", windowEndsAt = 1_001L))
+        var orders = listOf(cod, fish, expired, foodOrder(10))
+        mockkObject(ContractsMenus, PaperOfflinePlayerData.Companion)
+        mockkStatic(ContractsManager::class)
+        try {
+            every { PaperOfflinePlayerData.capture(server) } returns PaperOfflinePlayerData(dataRoot)
+            every { ContractsMenus.beginDialogFlow(player) } returns Unit
+            every { ContractsMenus.openDialog(player, any(), any(), any()) } answers { screens += secondArg<PaperDialogScreen>() }
+            every { ContractsManager.currentPlayerViews(player.uniqueId, null, any(), any()) } answers { orders }
+            NpcContractsGui.start()
+            commands.execute(player, arrayOf("hand"))
+            screens.last().id shouldBe "contracts.hand"
+            body().contains("основную руку") shouldBe true
+            exportContractDialog("hand-empty", screens.last())
+            press("all")
+            screens.last().id shouldBe "contracts.catalog"
+            player.inventory.setItemInMainHand(ItemStack(Material.COD, 3))
+            press("hand")
+            screens.last().buttons.map { plain.serialize(it.label) } shouldBe
+                listOf("Сырая треска · Матео · 1💰/шт. ›", "Любая сырая рыба · Матео · 1💰/шт. ›", "Все заказы ›")
+            exportContractDialog("hand-fish", screens.last())
+            screens.last().body.single().text.containsTranslation(Material.COD.translationKey()) shouldBe true
+            plain.serialize(screens.last().buttons.first().tooltip).contains("Матео") shouldBe true
+            press("order_0")
+            screens.last().id shouldBe "contracts.detail"
+            body().contains("Матео в баре на спавне") shouldBe true
+            body().contains("Shift+ПКМ") shouldBe true
+            exportContractDialog("hand-detail", screens.last())
+            player.inventory.itemInMainHand shouldBe ItemStack(Material.COD, 3)
+            commands.execute(player, arrayOf("hand"))
+            orders = listOf(cod.copy(contract = cod.contract.copy(windowStartsAt = 2_000)))
+            press("order_0")
+            screens.last().id shouldBe "contracts.hand"
+            player.inventory.setItemInMainHand(ItemStack(Material.COOKED_COD))
+            press("order_0")
+            body().contains("нет заказов") shouldBe true
+            player.inventory.setItemInMainHand(ItemStack(Material.COD).apply {
+                editMeta { it.displayName(Component.text("Особая треска")) }
+            })
+            press("refresh")
+            body().contains("без переименования") shouldBe true
+            screens.last().buttons.map { it.id.value } shouldBe listOf("contracts_refresh", "contracts_all")
+            ContractOriginGate.canSubmit(player, "food_orders") shouldBe false
+            verify(exactly = 0) { ContractsManager.submit(any(), any(), isNull(), isNull()) }
+        } finally {
+            NpcContractsGui.shutdown()
+            unmockkStatic(ContractsManager::class)
+            unmockkObject(ContractsMenus, PaperOfflinePlayerData.Companion)
+        }
+    }
+
+    @Test
+    fun `an uncertain sale gives the original copyable reference and never repeats on a second click`() {
+        val plain = PlainTextComponentSerializer.plainText()
+        val id = "arc-ef9a42e1-9cfa-4c93-81d8-04ff5b52365a"
+        mockkObject(ContractOriginGate, NativePaperPlayerDataPersistence)
+        mockkStatic(ContractsManager::class)
+        try {
+            NpcContractDepositGui.start(offlinePlayers = PaperOfflinePlayerData(dataRoot))
+            for (outcome in listOf(ContractSubmissionOutcome.ManualReview(id), ContractSubmissionOutcome.Unavailable(id))) {
+                val player = server.addPlayer()
+                every { ContractOriginGate.canSubmit(player, "food_orders") } returns true
+                every { NativePaperPlayerDataPersistence.persist(player) } returns Unit
+                every { ContractsManager.currentPlayerViews(player.uniqueId, "food_orders", any(), any()) } returns listOf(foodOrder(10))
+                every { ContractsManager.quote(player, any(), any()) } answers {
+                    ContractSubmissionQuote(secondArg(), 1000, player.uniqueId.toString(), thirdArg(), 300L, 0, 1500)
+                }
+                every { ContractsManager.submit(player, any(), null, any()) } returns CompletableFuture.completedFuture(outcome)
+                NpcContractDepositGui.open(player, "food_orders")
+                plain.serialize(requireNotNull(player.nextComponentMessage())).contains("Shift+ПКМ") shouldBe true
+                val view = player.openInventory
+                view.setCursor(ItemStack(Material.BROWN_MUSHROOM, 3))
+                server.pluginManager.callEvent(InventoryClickEvent(view, InventoryType.SlotType.CONTAINER,
+                    5, ClickType.LEFT, InventoryAction.PLACE_ALL))
+                repeat(2) {
+                    server.pluginManager.callEvent(InventoryClickEvent(view, InventoryType.SlotType.CONTAINER,
+                        4, ClickType.LEFT, InventoryAction.PICKUP_ALL))
+                    server.scheduler.performTicks(5)
+                }
+                val receipt = requireNotNull(player.nextComponentMessage())
+                plain.serialize(receipt).contains(id) shouldBe true
+                plain.serialize(receipt).contains("Не повторяйте") shouldBe true
+                receipt.clickEvent() shouldBe ClickEvent.copyToClipboard(id)
+                verify(exactly = 1) { ContractsManager.submit(player, any(), null, any()) }
+                view.topInventory.getItem(4)!!.plainDisplayName() shouldBe "Сдача на проверке"
+                player.closeInventory()
+            }
+        } finally {
+            NpcContractDepositGui.shutdown()
+            unmockkStatic(ContractsManager::class)
+            unmockkObject(ContractOriginGate, NativePaperPlayerDataPersistence)
+        }
     }
 
     @Test

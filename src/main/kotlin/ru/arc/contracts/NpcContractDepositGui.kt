@@ -14,6 +14,7 @@ import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.inventory.ItemStack
 import ru.arc.config.ConfigManager
+import ru.arc.contracts.PaperContractItems.matchingOrders
 import ru.arc.core.LifecycleTaskScope
 import ru.arc.core.whenCompleteSync
 import ru.arc.menu.MenuElementId
@@ -100,6 +101,9 @@ object NpcContractDepositGui : Listener {
         sessions[player.uniqueId] = desk
         render(desk)
         refreshTop(desk)
+        config.string("boards.$group.desk-hint", "").takeIf { it.isNotBlank() }?.let {
+            player.sendMessage(TextUtils.mm(it))
+        }
     }
     private fun views(player: Player, group: String) = ContractsManager.currentPlayerViews(
         player.uniqueId, group, policy = ContractRankPolicyResolver.resolve(player),
@@ -268,11 +272,6 @@ object NpcContractDepositGui : Listener {
     private fun itemLine(key: String, fallback: String, material: Material, amount: Int) = text("button.$key", fallback,
         "item" to Component.translatable(material.translationKey()), "quantity" to Component.text(amount))
 
-    internal fun matchingOrders(offered: ItemStack, orders: List<ResourceContractPlayerView>) = orders.filter { view ->
-        PaperContractItems.material(view.contract.itemKey)?.let { material ->
-            PaperContractItems.isPlainExact(offered, material, view.contract.itemKey)
-        } == true
-    }
     internal fun nextQuote(offered: ItemStack, amount: Int, orders: List<ResourceContractPlayerView>,
         quote: (String, Int) -> ContractSubmissionQuote?): ContractSubmissionQuote? =
         matchingOrders(offered, orders).mapNotNull { view ->
@@ -287,7 +286,7 @@ object NpcContractDepositGui : Listener {
         }.firstOrNull()?.second
 
     private fun sell(desk: Desk) {
-        if (desk.storage.pending || !desk.session.isOpen) return
+        if (desk.storage.pending || !desk.session.isOpen || desk.result?.review == true) return
         if (desk.storage.snapshot().all { it == null }) { render(desk); return }
         if (!ContractOriginGate.canSubmit(desk.player, desk.group)) {
             feedback(desk.player, "unavailable", "<#ff9f0f>Снова обратитесь к NPC, чтобы сдать товары.")
@@ -334,9 +333,12 @@ object NpcContractDepositGui : Listener {
             }
             if (prepared == null) { finish(accepted, payout); return }
             ContractsManager.submit(desk.player, quote, offeredInventory = prepared).whenCompleteSync(requireNotNull(tasks)) { outcome, failure ->
-                if (failure != null || outcome is ContractSubmissionOutcome.ManualReview || outcome is ContractSubmissionOutcome.Unavailable)
+                if (failure != null || outcome == null || outcome is ContractSubmissionOutcome.ManualReview || outcome is ContractSubmissionOutcome.Unavailable) {
+                    if (desk.player.isOnline && outcome != null) {
+                        desk.player.sendMessage(ContractPlayerMessages.render(outcome, config, desk.group))
+                    }
                     finish(accepted, payout, review = true)
-                else if (outcome is ContractSubmissionOutcome.Committed) {
+                } else if (outcome is ContractSubmissionOutcome.Committed) {
                     val remaining = desk.storage.snapshot().filterNotNull().groupBy { it.type }
                     offeredItems.groupBy { it.type }.forEach { (material, stacks) ->
                         val removed = stacks.sumOf { it.amount } - remaining[material].orEmpty().sumOf { it.amount }
@@ -344,7 +346,7 @@ object NpcContractDepositGui : Listener {
                     }
                     desk.session.refresh()
                     submitNext(accepted + outcome.receipt.quantity, payout + outcome.receipt.payoutMinor)
-                } else finish(accepted, payout, rejection = outcome?.let { ContractPlayerMessages.render(it, config, desk.group) })
+                } else finish(accepted, payout, rejection = ContractPlayerMessages.render(outcome, config, desk.group))
             }
         }
         submitNext(0L, 0L)

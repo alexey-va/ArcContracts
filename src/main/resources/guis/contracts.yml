@@ -1,6 +1,15 @@
 # Generic NPC contract GUI. NPC identity and copy are selected by contract group.
 defaults:
   dialog:
+    hand:
+      title: "<#f4d87a><bold>Заказы по предмету"
+      button: "<#ffffff>По предмету в руке ›"
+      tooltip: "<#e8dfd2>Найти заказы по предмету в основной руке. Предмет останется у вас."
+      all-tooltip: "<#e8dfd2>Открыть книгу без фильтра по предмету."
+      empty: "<#e8dfd2>Возьмите предмет в основную руку и повторите поиск."
+      modified: "<#e8dfd2>Принимают только обычные предметы\nбез переименования и других изменений."
+      no-match: "<item>\n<#e8dfd2>Сейчас на этот предмет нет заказов."
+      summary: "<item> <#e8dfd2>· подходящих заказов — <orders>\nВыберите заказ, чтобы узнать условия и место сдачи."
     source:
       title: "<#f4d87a><bold>Источники заказов"
       intro: "<#e8dfd2>Выберите, чьи заказы открыть. Общий список вынесен в отдельный пункт."
@@ -99,6 +108,7 @@ defaults:
     info-heading: "<gold><bold>Общий заказ"
     purpose: "<gray>Ресурсы для поселения."
   messages:
+    review-receipt: "<#ffb277>Не удалось подтвердить сдачу. Не повторяйте её.\n  <#e8dfd2>Нажмите, чтобы скопировать номер для поддержки.\n  <#92bed8><number>"
     receipt: "<green>Сдано {quantity} · Получено {payout}<white>💰</white>"
     origin-required: "<yellow>Сдать заказ можно только у конторщика на спавне."
     unavailable: "<yellow>Этот заказ больше недоступен. Обновите книгу заказов."
@@ -167,7 +177,16 @@ boards:
         purpose: "<#e8dfd2>Топливо и металл для кузницы."
   food_orders:
     desk-title: "<#20252b>Матео · продукты для бара"
+    desk-hint: "<#e8dfd2>Смена официанта у Матео — <#ffb277>Shift+ПКМ"
     name: "Продукты для бара"
+    speaker: "Матео"
+    availability:
+      origin-required: "<yellow>Сдача у Матео в баре на спавне"
+    dialog:
+      catalog:
+        title: "<#f4d87a><bold>Продукты для бара"
+      detail:
+        purpose: "<#ffb277>ПКМ по Матео <#e8dfd2>— сдать продукты.\n<#ffb277>Shift+ПКМ <#e8dfd2>— смена официанта."
 
 list:
   info:

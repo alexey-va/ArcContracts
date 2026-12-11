@@ -660,6 +660,12 @@ object ContractsManager {
         val policy = ContractRankPolicyResolver.resolve(player)
         val submissionId = "arc-${UUID.randomUUID()}"
         val result = CompletableFuture<ContractSubmissionOutcome>()
+        result.thenAccept { outcome ->
+            if (outcome is ContractSubmissionOutcome.ManualReview || outcome is ContractSubmissionOutcome.Unavailable) {
+                ContractsRuntime.logWarning("Contract submission $submissionId needs verification: " +
+                    "player=$playerId contract=${quote.contractId} quantity=${quote.quantity} outcome=${outcome.javaClass.simpleName}")
+            }
+        }
         val currentScope = submissionScope
         val coordinator = submissionCoordinator
         val currentMutex = submissionMutex

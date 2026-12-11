@@ -20,6 +20,7 @@ internal class ContractsCommands(private val services: ServicesManager) {
         when (action) {
             "status", "list" -> showBoard(sender)
             "open", "menu", "меню" -> openBoard(sender, args)
+            "hand", "рука" -> openBoard(sender, args, byHand = true)
             "donate", "вклад" -> donateCash(sender, args)
             "pass", "пропуск" -> buyPass(sender, args)
             "launch", "экспедиция" -> launchDungeon(sender, args)
@@ -29,7 +30,7 @@ internal class ContractsCommands(private val services: ServicesManager) {
     }
 
     fun complete(sender: CommandSender, args: Array<String>): List<String> = when (args.size) {
-        1 -> (if (sender is Player) listOf("open", "status", "donate", "pass", "launch", "trophy") else listOf("status")).matching(args[0])
+        1 -> (if (sender is Player) listOf("open", "hand", "status", "donate", "pass", "launch", "trophy") else listOf("status")).matching(args[0])
         2 -> if (sender !is Player) emptyList() else when (args[0].lowercase()) {
             "donate", "вклад" -> ContractsManager.seasonProjectStageIds().matching(args[1])
             "pass", "пропуск", "launch", "экспедиция" -> ContractsManager.seasonDungeonContractIds().matching(args[1])
@@ -38,13 +39,14 @@ internal class ContractsCommands(private val services: ServicesManager) {
         else -> emptyList()
     }
 
-    private fun openBoard(sender: CommandSender, args: Array<String>) {
+    private fun openBoard(sender: CommandSender, args: Array<String>, byHand: Boolean = false) {
         val player = sender as? Player
         if (player == null) {
             sender.sendMessage(TextUtils.mm("<red>Открыть книгу заказов может только игрок."))
             return
         }
-        NpcContractsGui.openList(player, args.getOrNull(1)?.trim()?.lowercase() ?: "all")
+        if (byHand) NpcContractsGui.openHand(player)
+        else NpcContractsGui.openList(player, args.getOrNull(1)?.trim()?.lowercase() ?: "all")
     }
 
     private fun showBoard(sender: CommandSender) {
@@ -237,7 +239,10 @@ internal class ContractsCommands(private val services: ServicesManager) {
 
     private fun sendUsage(sender: CommandSender) {
         sender.sendMessage(
-            TextUtils.mm("<gray>Использование: /arc contracts [open|status|donate <этап> <сумма>|pass <данж>|launch <данж>|trophy <количество>]"),
+            TextUtils.mm("<gray>/arc contracts [open|hand|status]\n" +
+                "  /arc contracts donate <этап> <сумма>\n" +
+                "  /arc contracts [pass|launch] <данж>\n" +
+                "  /arc contracts trophy <количество>"),
         )
     }
 

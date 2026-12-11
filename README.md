@@ -9,6 +9,18 @@ The runtime and its Java API have independent immutable Maven coordinates:
 
 ARC shades the API once. ArcContracts consumes it as `compileOnly`; add-ons should do the same and must not embed the API or shared provider implementations. Change `contractsApiVersion` before publishing a contract change. Runtime releases do not require an API version change.
 
+## Finding and submitting resources
+
+`/arc contracts hand` searches the current book for a plain main-hand item,
+including both species-specific and general raw fish orders. Browsing shows
+the buyer and personal unit price. It never grants access to a desk. At
+Mateo (NPC 439), right-click for food procurement or sneak and right-click
+for an ArcOrigin waiter shift. Only the items placed in the desk are offered.
+
+If a sale cannot be confirmed, the player can click the chat receipt to copy
+the submission ID. Use that ID to check the logs and submission journal before
+reconciliation. An ID alone does not establish that items or money moved.
+
 ## Build and verification
 
 Use JDK 25. Unit tests use the shared Paper test kit. Redis integration tests run against disposable services and require Docker. CI also builds separate Citizens test and crash-recovery fixture plugins; these fixtures are not part of the production JAR. `fixtureVersion` versions their immutable artifacts independently of `pluginVersion` and `contractsApiVersion`.

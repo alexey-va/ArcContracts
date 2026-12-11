@@ -20,6 +20,8 @@ class ContractsCompletionTest : StringSpec({
     "player completions keep public actions and reject terminal or unknown branches" {
         val player = mockk<Player>()
         commands.complete(player, arrayOf("OP")) shouldBe listOf("open")
+        commands.complete(player, arrayOf("ha")) shouldBe listOf("hand")
+        commands.complete(player, arrayOf("hand", "")) shouldBe emptyList()
         commands.complete(player, arrayOf("unknown", "")) shouldBe emptyList()
         commands.complete(player, arrayOf("status", "")) shouldBe emptyList()
         commands.complete(player, arrayOf("pass", "dungeon", "")) shouldBe emptyList()
