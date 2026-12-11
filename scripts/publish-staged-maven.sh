@@ -29,28 +29,45 @@ for relative in "$@"; do
   [[ -s "$staging_root/$relative" ]] || fail "Staged artifact is missing or empty: $relative"
 done
 
-# Compare every coordinate anonymously before the first upload. Existing files
-# are accepted only when their bytes already match the staged release.
+check_public_files() {
+  local phase="$1" timeout="$2" mismatch="$3"
+  shift 3
+  local index=0 relative status local_sha remote_sha
+  local -a requests=()
+  for relative in "$@"; do
+    requests+=(--output "$work_dir/$phase-$index" --url "${repo_url%/}/$relative")
+    index=$((index + 1))
+  done
+
+  # One sequential curl invocation allows connection reuse within each phase.
+  curl --disable "${read_retry[@]}" --fail-early --globoff --location --silent --show-error \
+    --max-time "$timeout" --write-out '%{http_code}\n' "${requests[@]}" > "$work_dir/$phase-status" ||
+    fail "Could not read public artifacts during $phase"
+
+  index=0
+  {
+    for relative in "$@"; do
+      IFS= read -r status || fail "Missing HTTP result during $phase: $relative"
+      if [[ "$status" == 404 && "$phase" == preflight ]]; then
+        missing_files+=("$relative")
+      elif [[ "$status" == 200 ]]; then
+        local_sha="$(sha256sum < "$staging_root/$relative")"
+        remote_sha="$(sha256sum < "$work_dir/$phase-$index")"
+        [[ "$local_sha" == "$remote_sha" ]] || fail "$mismatch: $relative"
+      else
+        fail "Could not read public artifact during $phase: $relative (HTTP $status)"
+      fi
+      index=$((index + 1))
+    done
+    if IFS= read -r status || [[ -n "$status" ]]; then
+      fail "Unexpected extra HTTP results during $phase"
+    fi
+  } < "$work_dir/$phase-status"
+}
+
+# Verify every existing coordinate before making any upload.
 missing_files=()
-for relative in "$@"; do
-  remote_file="$work_dir/remote"
-  if ! status="$(curl "${read_retry[@]}" --location --silent --show-error --output "$remote_file" --write-out '%{http_code}' --max-time 30 "${repo_url%/}/$relative")"; then
-    fail "Could not inspect public artifact: $relative"
-  fi
-  case "$status" in
-    200)
-      local_sha="$(sha256sum "$staging_root/$relative" | awk '{print $1}')"
-      remote_sha="$(sha256sum "$remote_file" | awk '{print $1}')"
-      [[ "$local_sha" == "$remote_sha" ]] || fail "Immutable coordinate conflict: $relative"
-      ;;
-    404)
-      missing_files+=("$relative")
-      ;;
-    *)
-      fail "Could not inspect public artifact $relative (HTTP $status)"
-      ;;
-  esac
-done
+check_public_files preflight 30 "Immutable coordinate conflict" "$@"
 
 if [[ ${#missing_files[@]} -gt 0 ]]; then
   username="${REPOSILITE_PUBLISH_USERNAME:-arc-publisher}"
@@ -75,13 +92,6 @@ if [[ ${#missing_files[@]} -gt 0 ]]; then
 fi
 
 # Verify anonymous reads of all versioned artifacts, including existing matches.
-for relative in "$@"; do
-  remote_file="$work_dir/verified"
-  curl "${read_retry[@]}" --fail --silent --show-error --location --max-time 120 \
-    "${repo_url%/}/$relative" -o "$remote_file"
-  local_sha="$(sha256sum "$staging_root/$relative" | awk '{print $1}')"
-  remote_sha="$(sha256sum "$remote_file" | awk '{print $1}')"
-  [[ "$local_sha" == "$remote_sha" ]] || fail "Anonymous readback checksum mismatch: $relative"
-done
+check_public_files readback 120 "Anonymous readback checksum mismatch" "$@"
 
 printf 'Published and verified %s immutable Maven files.\n' "$#"
