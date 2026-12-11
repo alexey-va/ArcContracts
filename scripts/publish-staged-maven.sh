@@ -11,6 +11,8 @@ staging_root="$1"
 shift
 repo_url="https://repo.rus-crafting.ru/grocermc"
 auth_url="https://repo.rus-crafting.ru/api/auth/me"
+# CI can lose a connection to Reposilite. Retry reads only, never an ambiguous upload.
+read_retry=(--connect-timeout 8 --retry 5 --retry-delay 2 --retry-max-time 75)
 work_dir="$(mktemp -d)"
 password=""
 trap 'unset password; rm -rf "$work_dir"' EXIT
@@ -32,7 +34,7 @@ done
 missing_files=()
 for relative in "$@"; do
   remote_file="$work_dir/remote"
-  if ! status="$(curl --location --silent --show-error --output "$remote_file" --write-out '%{http_code}' --max-time 30 "${repo_url%/}/$relative")"; then
+  if ! status="$(curl "${read_retry[@]}" --location --silent --show-error --output "$remote_file" --write-out '%{http_code}' --max-time 30 "${repo_url%/}/$relative")"; then
     fail "Could not inspect public artifact: $relative"
   fi
   case "$status" in
@@ -63,7 +65,7 @@ if [[ ${#missing_files[@]} -gt 0 ]]; then
   chmod 600 "$netrc_file"
   unset password
 
-  curl --fail --silent --show-error --max-time 30 --netrc-file "$netrc_file" "$auth_url" -o /dev/null ||
+  curl "${read_retry[@]}" --fail --silent --show-error --max-time 30 --netrc-file "$netrc_file" "$auth_url" -o /dev/null ||
     fail "Reposilite publisher credential was rejected"
 
   for relative in "${missing_files[@]}"; do
@@ -75,7 +77,7 @@ fi
 # Verify anonymous reads of all versioned artifacts, including existing matches.
 for relative in "$@"; do
   remote_file="$work_dir/verified"
-  curl --fail --silent --show-error --location --max-time 120 \
+  curl "${read_retry[@]}" --fail --silent --show-error --location --max-time 120 \
     "${repo_url%/}/$relative" -o "$remote_file"
   local_sha="$(sha256sum "$staging_root/$relative" | awk '{print $1}')"
   remote_sha="$(sha256sum "$remote_file" | awk '{print $1}')"
