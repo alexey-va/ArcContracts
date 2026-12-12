@@ -126,17 +126,24 @@ class ContractSelectionPublisher(
         var plan = persistence.find(week) ?: if (leader) {
             ContractSelectionPlanner.plan(week, candidates, policy, budgetMinor, history, records, held)
         } else return
-        // Newly configured desks can open during a week, without reshuffling
-        // the saved orders or changing their prices, windows and obligations.
+        // A new desk or an explicit full-catalog group can grow midweek.
+        // Rotating groups keep their saved draw until the next Monday.
         if (leader) {
-            val newGroups = candidates.map { it.group }.toSet() - plan.orders.map { it.group }.toSet()
-            if (newGroups.isNotEmpty()) {
-                val retained = plan.orders.map(ResourceContractRecord::empty) + records
-                val additions = ContractSelectionPlanner.plan(
-                    week, plan.orders + candidates.filter { it.group in newGroups }, policy,
-                    budgetMinor, history, retained, held + retained.map { it.stateId },
+            val savedCounts = plan.orders.groupingBy { it.group }.eachCount()
+            val expandable = candidates.groupingBy { it.group }.eachCount().filter { (group, count) ->
+                group !in savedCounts || policy.perGroupOverrides[group] == count && savedCounts.getValue(group) < count
+            }
+            val additions = candidates.filter { it.group in expandable && it.id !in plan.reasons && it.windowStartsAt <= week }
+            if (additions.isNotEmpty()) {
+                val retained = plan.orders.map(ResourceContractRecord::empty)
+                val expanded = ContractSelectionPlanner.plan(
+                    week, plan.orders + additions, policy, plan.budgetMinor, history,
+                    retained + records, held + retained.map { it.stateId },
                 )
-                plan = additions
+                plan = plan.copy(
+                    orders = plan.orders + expanded.orders.filterNot { it.id in plan.reasons },
+                    reasons = expanded.reasons + plan.reasons,
+                )
             }
             plan = enableDynamicPricing(plan, candidates)
         }

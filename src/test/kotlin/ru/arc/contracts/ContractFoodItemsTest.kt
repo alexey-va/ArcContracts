@@ -1,0 +1,206 @@
+package ru.arc.contracts
+
+import dev.lone.itemsadder.api.CustomStack
+import dev.lone.itemsadder.api.ItemsAdder
+import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.mockkStatic
+import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
+import kotlinx.coroutines.runBlocking
+import net.kyori.adventure.text.Component
+import net.momirealms.customfishing.api.BukkitCustomFishingPlugin
+import net.momirealms.customfishing.api.mechanic.item.ItemManager
+import net.momirealms.customfishing.api.mechanic.loot.Loot
+import net.momirealms.customfishing.api.mechanic.loot.LootManager
+import org.bukkit.Material
+import org.bukkit.NamespacedKey
+import org.bukkit.entity.Player
+import org.bukkit.inventory.ItemStack
+import org.bukkit.persistence.PersistentDataType
+import org.junit.jupiter.api.Test
+import ru.arc.paper.playerstate.PaperPlayerDataPersistence
+import ru.arc.paper.testing.MockBukkitTestRuntime
+import java.util.Optional
+
+private val testId = NamespacedKey("fixture", "id")
+
+@Suppress("DEPRECATION")
+private fun harvestReady(ready: Boolean) {
+    every { ItemsAdder.areItemsLoaded() } returns ready
+}
+
+internal fun crop(id: String, amount: Int = 1) = ItemStack(Material.APPLE, amount).apply {
+    editMeta {
+        it.customName(Component.text("Помидор"))
+        it.persistentDataContainer.set(testId, PersistentDataType.STRING, id)
+    }
+}
+
+internal fun withHarvest(paper: MockBukkitTestRuntime, block: () -> Unit) {
+    paper.createSimplePlugin("ItemsAdder")
+    val registered = mutableMapOf<String, CustomStack>()
+    fun prototype(id: String) = registered.getOrPut(id) {
+        mockk<CustomStack> {
+            every { namespacedID } returns id
+            every { itemStack } returns crop(id)
+        }
+    }
+    mockkStatic(CustomStack::class, ItemsAdder::class)
+    try {
+        harvestReady(true)
+        every { CustomStack.byItemStack(any()) } answers {
+            firstArg<ItemStack>().itemMeta.persistentDataContainer.get(testId, PersistentDataType.STRING)?.let(::prototype)
+        }
+        every { CustomStack.getInstance(any()) } answers { prototype(firstArg()) }
+        block()
+    } finally { unmockkStatic(CustomStack::class, ItemsAdder::class) }
+}
+
+class ContractFoodItemsTest {
+    @Test
+    fun `only original ItemsAdder produce qualifies and all qualities share one counter`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            val player = paper.addPlayer("Farmer")
+            val plain = ItemStack(Material.APPLE, 7)
+            val tomato = crop("customcrops:tomato", 3)
+            val rare = crop("customcrops:pitaya_golden_star", 4)
+            val renamed = tomato.clone().apply { editMeta { it.customName(Component.text("Другой плод")) } }
+            val produce = PaperContractItems.CUSTOM_HARVEST
+            PaperContractItems.keyOf(tomato) shouldBe null
+            PaperContractItems.keyOf(plain) shouldBe "minecraft:apple"
+            withHarvest(paper) {
+                harvestReady(false)
+                PaperContractItems.keyOf(tomato) shouldBe null
+                PaperContractItems.available(produce) shouldBe false
+                PaperContractItems.keyOf(plain) shouldBe "minecraft:apple"
+                harvestReady(true)
+                for (id in listOf("cabbage", "chinese_cabbage", "corn", "eggplant", "garlic", "grape",
+                    "hop", "pepper", "pineapple", "pitaya", "tomato")) {
+                    for (suffix in listOf("", "_silver_star", "_golden_star")) {
+                        PaperContractItems.keyOf(crop("customcrops:$id$suffix")) shouldBe produce
+                    }
+                }
+                PaperContractItems.keyOf(crop("customcrops:golden_tomato")) shouldBe produce
+                listOf("tomato_seeds", "tomato_stage_1", "tomato_stage_golden", "gigantic_tomato",
+                    "apple", "redpacket", "tomato_star", "Tomato").forEach {
+                    PaperContractItems.keyOf(crop("customcrops:$it")) shouldBe null
+                }
+                PaperContractItems.keyOf(crop("other:tomato")) shouldBe null
+                PaperContractItems.keyOf(renamed) shouldBe null
+                PaperContractItems.keyOf(tomato.withType(Material.PAPER)) shouldBe null
+                listOf(plain, tomato, rare, renamed).forEachIndexed(player.inventory::setItem)
+                PaperContractItems.countMatching(player, produce) shouldBe 7
+                PaperContractItems.countMatching(player, "minecraft:apple") shouldBe 7
+                every { CustomStack.byItemStack(any()) } throws NoSuchMethodError("incompatible API")
+                PaperContractItems.keyOf(tomato) shouldBe null
+                PaperContractItems.keyOf(plain) shouldBe "minecraft:apple"
+            }
+        }
+    }
+
+    @Test
+    fun `desk saves and returns exact quality stacks even when the provider goes offline`() {
+        MockBukkitTestRuntime.open().use { paper -> withHarvest(paper) {
+            val player = paper.addPlayer("Refund")
+            val produce = PaperContractItems.CUSTOM_HARVEST
+            val storage = ContractDeskStorage(player, "food_orders", { PaperContractItems.keyOf(it) != null },
+                PaperPlayerDataPersistence {})
+            val original = storage.snapshot().toMutableList().apply {
+                this[0] = ItemStack(Material.APPLE, 9)
+                this[1] = crop("customcrops:tomato", 3)
+                this[2] = crop("customcrops:grape_silver_star", 4)
+            }
+            storage.compareAndSet(storage.snapshot(), original) shouldBe true
+            storage.pending = true
+            mockkObject(ContractOriginGate)
+            try {
+                every { ContractOriginGate.canSubmit(player, "food_orders") } returns true
+                storage.prepare(produce, 8) shouldBe null
+                val prepared = requireNotNull(storage.prepare(produce, 5))
+                prepared.payloads.map { it.itemKey } shouldBe listOf(produce, produce)
+                prepared.payloads.map(PaperContractItemPayloadCodec::restore) shouldBe
+                    listOf(original[1], crop("customcrops:grape_silver_star", 2))
+                runBlocking { prepared.removeExact() } shouldBe ContractInventoryMutation.Confirmed
+                storage.snapshot().take(3) shouldBe listOf(original[0], null, crop("customcrops:grape_silver_star", 2))
+                runBlocking { prepared.restoreExact() } shouldBe ContractInventoryMutation.Confirmed
+                val retry = requireNotNull(storage.prepare(produce, 5))
+                paper.server.pluginManager.disablePlugin(requireNotNull(paper.server.pluginManager.getPlugin("ItemsAdder")))
+                runBlocking { retry.removeExact() } shouldBe ContractInventoryMutation.NotPerformed("item_provider_unavailable")
+                storage.prepare(produce, 1) shouldBe null
+                storage.snapshot() shouldBe original
+                storage.pending = false
+                storage.returnItems()
+                player.inventory.storageContents.filterNotNull() shouldBe original.filterNotNull()
+                storage.snapshot().filterNotNull() shouldBe emptyList()
+            } finally { unmockkObject(ContractOriginGate) }
+        } }
+    }
+
+    @Test
+    fun `custom catches require a native id compatible model original name and bounded size`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            // MockBukkit 4.116.3 drops the 1.21 model component when copying ItemMeta.
+            val metadata = ItemStack(Material.COD).itemMeta.apply {
+                itemName(Component.text("Тунец"))
+                setCustomModelDataComponent(customModelDataComponent.apply { floats = listOf(50001f) })
+            }
+            val tuna = mockk<ItemStack> {
+                every { type } returns Material.COD
+                every { amount } returns 1
+                every { isSimilar(any()) } returns false
+                every { itemMeta } returns metadata
+            }
+            val plain = ItemStack(Material.COD, 5)
+            val player = mockk<Player> { every { inventory.storageContents } returns arrayOf(tuna, plain) }
+            PaperContractItems.keyOf(tuna) shouldBe null
+            paper.createSimplePlugin("CustomFishing")
+            val manager = mockk<ItemManager>()
+            val registry = mockk<LootManager>()
+            val loot = mockk<Loot> { every { nick() } returns "Тунец" }
+            val provider = mockk<BukkitCustomFishingPlugin> {
+                every { itemManager } returns manager
+                every { lootManager } returns registry
+            }
+            mockkStatic(BukkitCustomFishingPlugin::class)
+            try {
+                every { BukkitCustomFishingPlugin.getInstance() } returns provider
+                every { registry.getLoot("tuna_fish") } returns Optional.of(loot)
+                every { manager.getCustomFishingItemID(any()) } returns "tuna_fish"
+                for (value in listOf(40f, 92.5f, 180f)) {
+                    every { manager.getFishSize(any()) } returns value
+                    PaperContractItems.keyOf(tuna) shouldBe PaperContractItems.CUSTOM_CATCH
+                }
+                PaperContractItems.countMatching(player, PaperContractItems.CUSTOM_CATCH) shouldBe 1
+                PaperContractItems.countMatching(player, PaperContractItems.ANY_RAW_FISH) shouldBe 5
+                PaperContractItems.countMatching(player, "minecraft:cod") shouldBe 5
+                metadata.customName(Component.text("Тунец"))
+                PaperContractItems.keyOf(tuna) shouldBe null
+                metadata.customName(null)
+                metadata.itemName(Component.text("Щука"))
+                PaperContractItems.keyOf(tuna) shouldBe null
+                metadata.itemName(Component.text("Тунец"))
+                every { registry.getLoot("tuna_fish") } returns Optional.empty()
+                PaperContractItems.keyOf(tuna) shouldBe null
+                every { registry.getLoot("tuna_fish") } returns Optional.of(loot)
+                PaperContractItems.keyOf(tuna) shouldBe PaperContractItems.CUSTOM_CATCH
+                for (value in listOf(null, 39.9f, 180.1f, Float.NaN, Float.POSITIVE_INFINITY)) {
+                    every { manager.getFishSize(any()) } returns value
+                    PaperContractItems.keyOf(tuna) shouldBe null
+                }
+                every { manager.getFishSize(any()) } returns 55f
+                for (id in listOf(null, "cod", "pike_fish", "other:tuna_fish")) {
+                    every { manager.getCustomFishingItemID(any()) } returns id
+                    PaperContractItems.keyOf(tuna) shouldBe null
+                }
+                every { manager.getCustomFishingItemID(any()) } returns "tuna_fish"
+                paper.server.pluginManager.disablePlugin(requireNotNull(paper.server.pluginManager.getPlugin("CustomFishing")))
+                PaperContractItems.keyOf(tuna) shouldBe null
+                PaperContractItems.countMatching(player, PaperContractItems.CUSTOM_CATCH) shouldBe 0
+                PaperContractItems.countMatching(player, PaperContractItems.ANY_RAW_FISH) shouldBe 5
+            } finally { unmockkStatic(BukkitCustomFishingPlugin::class) }
+        }
+    }
+}

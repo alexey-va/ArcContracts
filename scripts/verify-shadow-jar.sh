@@ -24,7 +24,13 @@ unzip -p "$jar_path" plugin.yml > "$descriptor"
 grep -Fxq 'name: ArcContracts' "$descriptor"
 grep -Fxq 'main: ru.arc.contracts.ArcContractsPlugin' "$descriptor"
 grep -Fxq '  - ARC' "$descriptor"
+grep -Fxq '  - ItemsAdder' "$descriptor"
+grep -Fxq '  - CustomFishing' "$descriptor"
 grep -Fxq 'kotlin/collections/CollectionsKt.class' "$entries"
+if grep -Eq '^(dev/lone/itemsadder/|net/momirealms/customfishing/)' "$entries"; then
+  printf 'Production JAR embeds an optional item provider.\n' >&2
+  exit 1
+fi
 
 if grep -Eq '^(ru/arc/contracts/api/|ru/arc/paper/api/|ru/arc/paper/packet/PaperVisualPacketRuntime[^/]*\.class$|ru/arc/paper/runtime/PaperNativeCleanupServiceProvider[^/]*\.class$|ru/arc/paper/sql/(PaperSqlServiceProvider|SharedPaperSqlService)[^/]*\.class$|ru/arc/paper/redis/(PaperRedisServiceProvider|SharedPaperRedisService)[^/]*\.class$|ru/arc/paper/metrics/PaperArcMetricsProvider[^/]*\.class$|ru/arc/metrics/core/ArcMetricsRuntime[^/]*\.class$|ru/arc/contractfixture/|org/bukkit/|io/papermc/)' "$entries"; then
   printf 'Production JAR embeds a host-owned API/provider, test fixture, or server-provided Paper class.\n' >&2

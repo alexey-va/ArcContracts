@@ -11,11 +11,19 @@ ARC shades the API once. ArcContracts consumes it as `compileOnly`; add-ons shou
 
 ## Finding and submitting resources
 
-`/arc contracts hand` searches the current book for a plain main-hand item,
+`/arc contracts hand` searches the current book for the main-hand item,
 including both species-specific and general raw fish orders. Browsing shows
 the buyer and personal unit price. It never grants access to a desk. At
 Mateo (NPC 439), right-click for food procurement or sneak and right-click
 for an ArcOrigin waiter shift. Only the items placed in the desk are offered.
+
+Mateo's `arc:custom_harvest` accepts registered ItemsAdder produce at all
+three quality levels and golden tomatoes. `arc:custom_catch` accepts the
+16 configured CustomFishing catches with their registered name, model and size tag.
+Each group uses one price and quota, separate from vanilla apples and cod.
+If a provider is missing, its items can be returned but cannot be sold.
+An explicit group count covering the whole catalog allows the leader to add
+new orders midweek within the saved budget, keeping existing orders intact.
 
 If a sale cannot be confirmed, the player can click the chat receipt to copy
 the submission ID. Use that ID to check the logs and submission journal before

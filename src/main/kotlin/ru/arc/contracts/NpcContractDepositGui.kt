@@ -44,7 +44,7 @@ object NpcContractDepositGui : Listener {
     private data class SaleResult(
         val quantity: Long,
         val payout: Long,
-        val items: Map<Material, Int>,
+        val items: Map<Component, Int>,
         val remaining: List<ItemStack?>,
         val review: Boolean,
         val rejection: Component?,
@@ -172,9 +172,14 @@ object NpcContractDepositGui : Listener {
                 listOf(text("top-incomplete", "<#ff9f0f>Часть сдач ещё проверяется.")) else emptyList()
             inventory.setItem(slot, ContractsMenus.item("contract-desk-order", PaperMenuItemRenderContext(values = mapOf(
                 "name" to Component.text(view.contract.displayName),
-                "accepted" to if (view.contract.itemKey == PaperContractItems.ANY_RAW_FISH)
-                    text("fish", "<#e6fff3>Любая сырая рыба: треска, лосось, тропическая, иглобрюх.")
-                    else text("plain-item", "<#e6fff3>Принимается обычный предмет без переименования."),
+                "accepted" to when (view.contract.itemKey) {
+                    PaperContractItems.ANY_RAW_FISH -> text("fish", "<#e6fff3>Треска, лосось, тропическая рыба, иглобрюх.")
+                    PaperContractItems.CUSTOM_HARVEST ->
+                        text("custom-harvest", "<#e6fff3>Плоды с грядок любого качества. Семена не подходят.")
+                    PaperContractItems.CUSTOM_CATCH ->
+                        text("custom-catch", "<#e6fff3>Особый улов любого размера, от сардины до тунца.")
+                    else -> text("plain-item", "<#e6fff3>Принимается обычный предмет без переименования.")
+                },
                 "price" to Component.text(formatContractMoney(view.playerPayoutMinorPerUnit)),
                 "base" to Component.text(formatContractMoney(definition.payoutMinorPerUnit)),
                 "growth" to Component.text(contractPriceGrowth(definition.payoutMinorPerUnit, market)),
@@ -200,11 +205,11 @@ object NpcContractDepositGui : Listener {
         val snapshot = desk.storage.snapshot()
         if (!desk.storage.pending && desk.result?.remaining != snapshot) desk.result = null
         val result = desk.result
-        val offered = snapshot.filterNotNull().groupBy { it.type }
+        val offered = snapshot.filterNotNull().groupBy(PaperContractItems::keyOf)
         val originAllowed = ContractOriginGate.canSubmit(desk.player, desk.group)
-        val states = offered.mapValues { (_, stacks) ->
+        val states = offered.mapValues { (key, stacks) ->
             val amount = stacks.sumOf { it.amount }
-            val candidates = matchingOrders(stacks.first(), orders)
+            val candidates = matchingOrders(key, orders)
             candidates.map { view ->
                 val availability = ContractBookAvailability.resolve(view, amount, originAllowed)
                 if (!desk.storage.pending && availability == ContractBookAvailability.READY &&
@@ -240,16 +245,18 @@ object NpcContractDepositGui : Listener {
             if (result != null && result.quantity > 0) {
                 groups += listOf(text("success", "<#2bba43>Принято <quantity> шт. +<price><white>💰</white>",
                     "quantity" to Component.text(result.quantity), "price" to Component.text(formatContractMoney(result.payout))))
-                groups += result.items.map { (material, amount) ->
-                    itemLine("accepted", "<#8c8c8c>• <#b8b8b8>Сдано: <#e6fff3><item> <#92bed8>× <quantity>", material, amount)
+                groups += result.items.map { (name, amount) ->
+                    itemLine("accepted", "<#8c8c8c>• <#b8b8b8>Сдано: <#e6fff3><item> <#92bed8>× <quantity>", name, amount)
                 }
             }
             if (result?.review == true) groups += listOf(text("review", "<#c42323>Сдача остановлена для проверки. Не повторяйте её до разбора администратором."))
             result?.rejection?.let { groups += listOf(it) }
-            offered.forEach { (material, stacks) ->
-                val item = if (result == null) itemLine("offered", "<#8c8c8c>• <#b8b8b8>К сдаче: <#e6fff3><item> <#92bed8>× <quantity>", material, stacks.sumOf { it.amount })
-                    else itemLine("remaining", "<#8c8c8c>• <#b8b8b8>Осталось: <#e6fff3><item> <#92bed8>× <quantity>", material, stacks.sumOf { it.amount })
-                val state = states.getValue(material)
+            offered.forEach { (key, stacks) ->
+                val label = itemLabel(key, stacks.first(), orders)
+                val amount = stacks.sumOf { it.amount }
+                val item = if (result == null) itemLine("offered", "<#8c8c8c>• <#b8b8b8>К сдаче: <#e6fff3><item> <#92bed8>× <quantity>", label, amount)
+                    else itemLine("remaining", "<#8c8c8c>• <#b8b8b8>Осталось: <#e6fff3><item> <#92bed8>× <quantity>", label, amount)
+                val state = states.getValue(key)
                 val reason = if (state == ContractBookAvailability.UNAVAILABLE)
                     text("button.unavailable", "<#ff9f0f>Приём сейчас недоступен. Попробуйте позже.")
                 else TextUtils.mm(config.string("defaults.availability.${state.messageKey}", state.fallback))
@@ -269,10 +276,17 @@ object NpcContractDepositGui : Listener {
         ))
     }
 
-    private fun itemLine(key: String, fallback: String, material: Material, amount: Int) = text("button.$key", fallback,
-        "item" to Component.translatable(material.translationKey()), "quantity" to Component.text(amount))
+    private fun itemLabel(key: String?, stack: ItemStack, orders: List<ResourceContractPlayerView>): Component =
+        if (key == PaperContractItems.CUSTOM_HARVEST || key == PaperContractItems.CUSTOM_CATCH)
+            orders.firstOrNull { it.contract.itemKey == key }?.let { Component.text(it.contract.displayName) }
+                ?: stack.effectiveName()
+        else if (key == null) text("unknown-item", "<#e6fff3>Другие предметы")
+        else Component.translatable(stack.type.translationKey())
 
-    internal fun nextQuote(offered: ItemStack, amount: Int, orders: List<ResourceContractPlayerView>,
+    private fun itemLine(key: String, fallback: String, item: Component, amount: Int) = text("button.$key", fallback,
+        "item" to item, "quantity" to Component.text(amount))
+
+    private fun nextQuote(offered: String?, amount: Int, orders: List<ResourceContractPlayerView>,
         quote: (String, Int) -> ContractSubmissionQuote?): ContractSubmissionQuote? =
         matchingOrders(offered, orders).mapNotNull { view ->
             // A shared network budget may fund a smaller batch than the order's
@@ -300,7 +314,7 @@ object NpcContractDepositGui : Listener {
         desk.result = null
         processing += desk.player.uniqueId
         render(desk)
-        val acceptedItems = linkedMapOf<Material, Int>()
+        val acceptedItems = linkedMapOf<Component, Int>()
         fun finish(accepted: Long, payout: Long, review: Boolean = false, rejection: Component? = null) {
             desk.storage.pending = false
             processing -= desk.player.uniqueId
@@ -317,9 +331,9 @@ object NpcContractDepositGui : Listener {
         }
         fun submitNext(accepted: Long, payout: Long) {
             val orders = views(desk.player, desk.group)
-            val offeredItems = desk.storage.snapshot().filterNotNull()
-            val quote = offeredItems.firstNotNullOfOrNull { offered ->
-                nextQuote(offered, offeredItems.filter { it.isSimilar(offered) }.sumOf { it.amount }, orders)
+            val offeredItems = desk.storage.snapshot().filterNotNull().groupBy(PaperContractItems::keyOf)
+            val quote = offeredItems.entries.firstNotNullOfOrNull { (key, stacks) ->
+                nextQuote(key, stacks.sumOf { it.amount }, orders)
                     { id, quantity -> ContractsManager.quote(desk.player, id, quantity) }
             }
             if (quote == null) { finish(accepted, payout); return }
@@ -339,10 +353,13 @@ object NpcContractDepositGui : Listener {
                     }
                     finish(accepted, payout, review = true)
                 } else if (outcome is ContractSubmissionOutcome.Committed) {
-                    val remaining = desk.storage.snapshot().filterNotNull().groupBy { it.type }
-                    offeredItems.groupBy { it.type }.forEach { (material, stacks) ->
-                        val removed = stacks.sumOf { it.amount } - remaining[material].orEmpty().sumOf { it.amount }
-                        if (removed > 0) acceptedItems[material] = acceptedItems.getOrDefault(material, 0) + removed
+                    val remaining = desk.storage.snapshot().filterNotNull().groupBy(PaperContractItems::keyOf)
+                    offeredItems.forEach { (key, stacks) ->
+                        val removed = stacks.sumOf { it.amount } - remaining[key].orEmpty().sumOf { it.amount }
+                        if (removed > 0) {
+                            val label = itemLabel(key, stacks.first(), orders)
+                            acceptedItems[label] = acceptedItems.getOrDefault(label, 0) + removed
+                        }
                     }
                     desk.session.refresh()
                     submitNext(accepted + outcome.receipt.quantity, payout + outcome.receipt.payoutMinor)

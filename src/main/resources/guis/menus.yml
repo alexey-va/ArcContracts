@@ -216,8 +216,8 @@ menus:
         - '<gray>Осталось по вашему лимиту: <white><player-remaining>'
         - '<gray>Надбавка ранга к лимиту: <gold>+<cap-bonus>%'
         - ''
-        - '<dark_gray>Принимаются только обычные предметы'
-        - '<dark_gray>без имени, чар и особых данных.'
+        - '<dark_gray>Товар должен соответствовать заказу.'
+        - '<dark_gray>Не меняйте его имя и свойства.'
     contracts-detail-info:
       material: PAPER
       name: '<heading>'

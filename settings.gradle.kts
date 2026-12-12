@@ -13,7 +13,13 @@ dependencyResolutionManagement {
             content { includeGroup("net.citizensnpcs") }
         }
         maven("https://jitpack.io") {
-            content { includeGroup("com.github.MilkBowl") }
+            content {
+                includeGroup("com.github.MilkBowl")
+                includeModule("com.github.LoneDev6", "api-itemsadder")
+            }
+        }
+        maven("https://repo.momirealms.net/releases/") {
+            content { includeModule("net.momirealms", "custom-fishing") }
         }
         maven("https://repo.papermc.io/repository/maven-public/") {
             content {

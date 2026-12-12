@@ -12,11 +12,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 
-/**
- * Paper inventory adapter for plain vanilla resource orders. Custom namespaces
- * and any ItemMeta/NBT-bearing variants fail closed until an exact resolver is
- * implemented for that item family.
- */
+/** Only verified order items may enter escrow. */
 class PaperContractInventoryGateway(
     private val persistence: PaperPlayerDataPersistence = NativePaperPlayerDataPersistence,
     private val playerLookup: (UUID) -> Player? = Bukkit::getPlayer,
@@ -61,7 +57,7 @@ class PaperContractInventoryGateway(
             val slots = mutableListOf<PaperContractSlotPlan>()
             player.inventory.storageContents.forEachIndexed { slot, stack ->
                 if (remaining == 0 || sourceSlots != null && slot !in sourceSlots ||
-                    stack == null || !PaperContractItems.isPlainExact(stack, material, itemKey)) {
+                    stack == null || !PaperContractItems.matches(stack, material, itemKey)) {
                     return@forEachIndexed
                 }
                 val take = minOf(stack.amount, remaining)
@@ -83,37 +79,53 @@ class PaperContractInventoryGateway(
 
 internal object PaperContractItems {
     const val ANY_RAW_FISH = "arc:any_raw_fish"
+    const val CUSTOM_HARVEST = "arc:custom_harvest"
+    const val CUSTOM_CATCH = "arc:custom_catch"
     val rawFishKeys = setOf("minecraft:cod", "minecraft:salmon", "minecraft:tropical_fish", "minecraft:pufferfish")
+    private val harvest = ContractFoodProvider("ItemsAdder", "dev.lone.itemsadder.api.CustomStack") { HarvestItems.ready() }
+    private val fishing = ContractFoodProvider("CustomFishing", "net.momirealms.customfishing.api.BukkitCustomFishingPlugin")
 
     fun material(itemKey: String): Material? {
-        if (itemKey == ANY_RAW_FISH) return Material.COD
+        if (itemKey == ANY_RAW_FISH || itemKey == CUSTOM_CATCH) return Material.COD
+        if (itemKey == CUSTOM_HARVEST) return Material.APPLE
         if (!itemKey.startsWith("minecraft:")) return null
         val material = Material.matchMaterial(itemKey.substringAfter(':')) ?: return null
         return material.takeIf { it.isItem && !it.isAir }
     }
 
-    fun isPlainExact(stack: ItemStack, material: Material, itemKey: String): Boolean =
-        matchesKey(itemKey, stack.type.key.toString()) &&
-            (itemKey == ANY_RAW_FISH || stack.type == material) &&
-            isPlain(stack)
-
-    fun isPlain(stack: ItemStack): Boolean = stack.isSimilar(ItemStack(stack.type, stack.amount))
-
-    fun matchingOrders(offered: ItemStack, orders: List<ResourceContractPlayerView>) = orders.filter { view ->
-        val key = view.contract.itemKey
-        material(key)?.let { isPlainExact(offered, it, key) } == true
+    fun available(itemKey: String): Boolean = when (itemKey) {
+        CUSTOM_HARVEST -> harvest.available()
+        CUSTOM_CATCH -> fishing.available()
+        else -> true
     }
 
-    fun matchesKey(orderKey: String, stackKey: String): Boolean =
+    fun keyOf(stack: ItemStack): String? = when {
+        stack.type.isAir || stack.amount <= 0 -> null
+        stack.isSimilar(ItemStack(stack.type, stack.amount)) -> stack.type.key.toString()
+        stack.type == Material.APPLE && harvest.accepts(stack, HarvestItems::accepts) -> CUSTOM_HARVEST
+        stack.type == Material.COD && fishing.accepts(stack, CatchItems::accepts) -> CUSTOM_CATCH
+        else -> null
+    }
+
+    fun matches(stack: ItemStack, material: Material, itemKey: String): Boolean =
+        (stack.type == material || itemKey == ANY_RAW_FISH && stack.type.key.toString() in rawFishKeys) &&
+            matchesKey(itemKey, keyOf(stack))
+
+    fun matchingOrders(offered: ItemStack, orders: List<ResourceContractPlayerView>) = matchingOrders(keyOf(offered), orders)
+
+    fun matchingOrders(key: String?, orders: List<ResourceContractPlayerView>) =
+        orders.filter { matchesKey(it.contract.itemKey, key) }
+
+    fun matchesKey(orderKey: String, stackKey: String?): Boolean =
         if (orderKey == ANY_RAW_FISH) stackKey in rawFishKeys else orderKey == stackKey
 
-    fun countPlain(player: Player, itemKey: String): Int {
+    fun countMatching(player: Player, itemKey: String): Int {
         check(Bukkit.isPrimaryThread()) { "Contract inventory count must run on the Bukkit main thread" }
         val material = material(itemKey) ?: return 0
         return player.inventory.storageContents
             .asSequence()
             .filterNotNull()
-            .filter { isPlainExact(it, material, itemKey) }
+            .filter { matches(it, material, itemKey) }
             .sumOf(ItemStack::getAmount)
     }
 }
@@ -147,6 +159,9 @@ private class PaperPreparedContractInventory(
             }
             if (!gateOpen) {
                 return@onBukkitMain ContractInventoryMutation.NotPerformed("outside_origin")
+            }
+            if (!PaperContractItems.available(payloads.first().itemKey)) {
+                return@onBukkitMain ContractInventoryMutation.NotPerformed("item_provider_unavailable")
             }
             val inventory = player.inventory
             if (slots.any { plan -> !inventory.getItem(plan.slot).sameBytes(plan.beforeBytes) }) {

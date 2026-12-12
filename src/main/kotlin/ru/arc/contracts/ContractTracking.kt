@@ -322,7 +322,7 @@ class ContractTrackingRuntime(
 
     fun status(player: Player, view: ResourceContractPlayerView, now: Long = clock()): ContractTrackingStatus? {
         val state = current(player.uniqueId, now) ?: return null
-        return ContractTrackingLogic.status(state, view, PaperContractItems.countPlain(player, state.itemKey).toLong(), now)
+        return ContractTrackingLogic.status(state, view, PaperContractItems.countMatching(player, state.itemKey).toLong(), now)
     }
 
     private fun current(playerId: UUID, now: Long): ContractTrackingState? =
@@ -370,6 +370,7 @@ class ContractTrackingRuntime(
                 return@forEach
             }
             if (view.contract.status != ContractStatus.OPEN.label ||
+                !PaperContractItems.available(state.itemKey) ||
                 view.playerRemainingQuantity < view.minSubmissionQuantity ||
                 view.contract.remainingQuantity < view.minSubmissionQuantity
             ) {
@@ -379,7 +380,7 @@ class ContractTrackingRuntime(
             val status = ContractTrackingLogic.status(
                 state,
                 view,
-                PaperContractItems.countPlain(player, state.itemKey).toLong(),
+                PaperContractItems.countMatching(player, state.itemKey).toLong(),
                 now,
             ) ?: return@forEach
             if (status.complete && !state.completionNotified) {

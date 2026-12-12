@@ -70,7 +70,7 @@ internal class ContractDeskStorage(
         val payloads = mutableListOf<EscrowedItemPayload>()
         var left = quantity
         before.forEachIndexed { slot, item ->
-            if (left == 0 || item == null || !PaperContractItems.isPlainExact(item, material, itemKey)) return@forEachIndexed
+            if (left == 0 || item == null || !PaperContractItems.matches(item, material, itemKey)) return@forEachIndexed
             val take = minOf(left, item.amount)
             payloads += PaperContractItemPayloadCodec.captureVerified(itemKey, item.clone().also { it.amount = take })
             after[slot] = (item.amount - take).takeIf { it > 0 }?.let { amount -> item.clone().also { it.amount = amount } }
@@ -91,6 +91,7 @@ internal class ContractDeskStorage(
                     !player.isOnline || !pending || !ContractOriginGate.canSubmit(player, group) ->
                         ContractInventoryMutation.NotPerformed("desk_unavailable")
                     !canRemove() -> ContractInventoryMutation.NotPerformed("submission_expired")
+                    !PaperContractItems.available(itemKey) -> ContractInventoryMutation.NotPerformed("item_provider_unavailable")
                     hasNonEmptyCursor() -> ContractInventoryMutation.NotPerformed("cursor_not_empty")
                     !replace(before, after) -> ContractInventoryMutation.NotPerformed("slot_changed")
                     else -> try {

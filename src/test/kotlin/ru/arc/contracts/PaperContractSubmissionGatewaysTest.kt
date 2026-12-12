@@ -66,7 +66,7 @@ class PaperContractSubmissionGatewaysTest : StringSpec({
             val named = ItemStack(Material.COD, 64)
             named.editMeta { it.displayName(Component.text("Special fish")) }
             player.inventory.setItem(5, named)
-            PaperContractItems.countPlain(player, PaperContractItems.ANY_RAW_FISH) shouldBe 10
+            PaperContractItems.countMatching(player, PaperContractItems.ANY_RAW_FISH) shouldBe 10
             val prepared = PaperContractInventoryGateway(PaperPlayerDataPersistence {})
                 .prepare(player.uniqueId.toString(), PaperContractItems.ANY_RAW_FISH, 8)!!
             prepared.payloads.map { it.quantity } shouldContainExactly listOf(3, 4, 1)
@@ -240,8 +240,8 @@ class PaperContractSubmissionGatewaysTest : StringSpec({
         player.inventory.setItem(2, named)
         player.inventory.setItem(3, ItemStack(Material.COAL, 64))
 
-        PaperContractItems.countPlain(player, "minecraft:raw_iron") shouldBe 39
-        PaperContractItems.countPlain(player, "slimefun:raw_iron") shouldBe 0
+        PaperContractItems.countMatching(player, "minecraft:raw_iron") shouldBe 39
+        PaperContractItems.countMatching(player, "slimefun:raw_iron") shouldBe 0
     }
 
     "withdraws an exact season burn with the RedisEconomy reason API" {

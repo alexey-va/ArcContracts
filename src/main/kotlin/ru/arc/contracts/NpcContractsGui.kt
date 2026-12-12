@@ -5,6 +5,7 @@ import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.format.TextColor
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import ru.arc.config.Config
@@ -235,12 +236,18 @@ object NpcContractsGui {
     private fun handSummary(held: ItemStack, count: Int): Component = when {
         held.type.isAir || held.amount <= 0 -> dialogText("all", "hand.empty",
             "<#e8dfd2>Возьмите предмет в основную руку и повторите поиск.")
-        !PaperContractItems.isPlain(held) -> dialogText("all", "hand.modified",
-            "<#e8dfd2>Принимают только обычные предметы\nбез переименования и других изменений.")
+        held.type == Material.COD && !PaperContractItems.available(PaperContractItems.CUSTOM_CATCH) &&
+            held.itemMeta.run { hasItemName() && !hasCustomName() } -> dialogText("all", "hand.check-catch",
+            "<#e8dfd2>Проверьте улов на спавне у Матео в баре.")
+        PaperContractItems.keyOf(held) == null -> dialogText("all", "hand.modified",
+            "<#e8dfd2>Этот предмет не подходит.\nВозьмите товар без переименования и других изменений.")
         else -> dialogText("all", if (count == 0) "hand.no-match" else "hand.summary",
             if (count == 0) "<item>\n<#e8dfd2>Сейчас на этот предмет нет заказов."
             else "<item> <#e8dfd2>· подходящих заказов — <orders>\nВыберите заказ, чтобы узнать условия и место сдачи.",
-            "item" to Component.translatable(held.type.translationKey()).color(WHITE),
+            "item" to held.itemMeta.run {
+                (customName() ?: if (hasItemName()) itemName() else Component.translatable(held.type.translationKey()))
+                    .colorIfAbsent(WHITE)
+            },
             "orders" to light(count.toString(), TRADE_COLOR),
         )
     }
@@ -257,7 +264,7 @@ object NpcContractsGui {
         return (if (held == null) orders else PaperContractItems.matchingOrders(held, orders)).asSequence()
             .filter { it.contract.status != ContractStatus.EXPIRED.label }
             .map { view ->
-                val available = PaperContractItems.countPlain(player, view.contract.itemKey)
+                val available = PaperContractItems.countMatching(player, view.contract.itemKey)
                 val selection = ContractQuantitySelector.select(view, available)
                 CatalogEntry(
                     view,
@@ -293,6 +300,9 @@ object NpcContractsGui {
             .append(price(entry.view.playerPayoutMinorPerUnit)).append(light("/шт. ›", WHITE))
     }
 
+    private fun inventoryAmount(view: ResourceContractPlayerView, amount: Int): String =
+        if (PaperContractItems.available(view.contract.itemKey)) "$amount шт." else "Проверка на спавне"
+
     private fun orderTooltip(entry: CatalogEntry): Component {
         val selection = entry.selection
         val status = if (entry.availability == ContractBookAvailability.ITEMS_MISSING) {
@@ -304,7 +314,7 @@ object NpcContractsGui {
             )
         } else availabilityComponent(entry.view.contract.group, entry.availability)
         return tooltip(
-            light("В инвентаре: ${entry.available} шт.", BODY_COLOR),
+            light("В инвентаре: ${inventoryAmount(entry.view, entry.available)}", BODY_COLOR),
             if (selection.canSubmit) light("Можно сдать: ${selection.minimum}–${selection.maximum} шт.", SUCCESS_COLOR)
             else light("Минимум: ${selection.minimum} шт.", WARM_COLOR),
             null,
@@ -331,7 +341,7 @@ object NpcContractsGui {
             NpcContractDepositGui.open(player, group)
             return
         }
-        val available = PaperContractItems.countPlain(player, view.contract.itemKey)
+        val available = PaperContractItems.countMatching(player, view.contract.itemKey)
         val selection = ContractQuantitySelector.select(view, available, requestedQuantity)
         val originAllowed = ContractOriginGate.canSubmit(player, group)
         val availability = ContractBookAvailability.resolve(view, available, originAllowed)
@@ -341,7 +351,7 @@ object NpcContractsGui {
         var selectedForReopen = selection.selected.takeIf { selection.canSubmit } ?: requestedQuantity
         val rows = listOf(
             dialogText(group, "labels.resource", "<#e8dfd2>Ресурс") to light(plainName(view), WHITE),
-            dialogText(group, "labels.inventory", "<#e8dfd2>В инвентаре") to light("$available шт.", WHITE),
+            dialogText(group, "labels.inventory", "<#e8dfd2>В инвентаре") to light(inventoryAmount(view, available), WHITE),
             dialogText(
                 group,
                 if (selection.canSubmit) "labels.batch" else "labels.minimum",
@@ -393,7 +403,8 @@ object NpcContractsGui {
             },
             when {
                 status != null -> tooltip(
-                    light("Цель: ${status.currentQuantity}/${status.targetQuantity} шт.", SUCCESS_COLOR),
+                    light(if (PaperContractItems.available(view.contract.itemKey)) "Цель: ${status.currentQuantity}/${status.targetQuantity} шт."
+                        else "Цель: ${status.targetQuantity} шт.", SUCCESS_COLOR),
                     dialogText(group, "tracking.stop-tooltip", "<#e8dfd2>Нажмите, чтобы перестать отслеживать."),
                 )
                 canTrack -> tooltip(
@@ -432,7 +443,7 @@ object NpcContractsGui {
 
     private fun prepareConfirmation(player: Player, browseGroup: String, contractId: String, rawQuantity: Float?) {
         val view = currentView(player, contractId) ?: return showList(player, browseGroup, 0)
-        val available = PaperContractItems.countPlain(player, view.contract.itemKey)
+        val available = PaperContractItems.countMatching(player, view.contract.itemKey)
         val selection = ContractQuantitySelector.select(view, available)
         val quantity = ContractDialogRules.quantity(rawQuantity, selection)
             ?: return showDetail(player, browseGroup, contractId, null,
@@ -501,7 +512,7 @@ object NpcContractsGui {
         val view = currentView(player, shown.contractId)
             ?: return showList(player, browseGroup, 0)
         val group = view.contract.group
-        val available = PaperContractItems.countPlain(player, view.contract.itemKey)
+        val available = PaperContractItems.countMatching(player, view.contract.itemKey)
         val current = if (available >= shown.quantity && ContractOriginGate.canSubmit(player, group)) {
             ContractsManager.quote(player, shown.contractId, shown.quantity)
         } else null
@@ -521,7 +532,7 @@ object NpcContractsGui {
         val active = tasks ?: return
         val runtime = tracking ?: return showDetail(player, browseGroup, contractId, null)
         val view = currentView(player, contractId) ?: return showList(player, browseGroup, 0)
-        val selection = ContractQuantitySelector.select(view, PaperContractItems.countPlain(player, view.contract.itemKey))
+        val selection = ContractQuantitySelector.select(view, PaperContractItems.countMatching(player, view.contract.itemKey))
         val currentStatus = runtime.status(player, view)
         val quantity = ContractDialogRules.quantity(rawQuantity, selection)
         val target = trackingTarget(view, selection, quantity)
@@ -563,7 +574,8 @@ object NpcContractsGui {
             ?: selection.selected.takeIf { selection.canSubmit }?.toLong()
             ?: (PaperContractItems.material(view.contract.itemKey)?.maxStackSize ?: 64).toLong()
         val now = System.currentTimeMillis()
-        if (tracking == null || now !in view.contract.windowStartsAt until view.contract.windowEndsAt ||
+        if (tracking == null || !PaperContractItems.available(view.contract.itemKey) ||
+            now !in view.contract.windowStartsAt until view.contract.windowEndsAt ||
             view.contract.status != ContractStatus.OPEN.label) return null
         return runCatching { ContractTrackingLogic.targetQuantity(view, preferred) }.getOrNull()
     }
@@ -886,7 +898,7 @@ object ContractPlayerMessages {
                     SubmissionRejection.CONTRIBUTOR_LIMIT_REACHED -> "достигнут лимит участников"
                     SubmissionRejection.BELOW_MINIMUM -> "количество меньше минимальной партии"
                     SubmissionRejection.PROJECT_STAGE_LOCKED -> "этот этап ещё не открыт"
-                    SubmissionRejection.INVENTORY_UNAVAILABLE -> "не хватает обычных предметов без модификаций"
+                    SubmissionRejection.INVENTORY_UNAVAILABLE -> "не хватает подходящих предметов для сдачи"
                     SubmissionRejection.JOURNAL_CAPACITY_REACHED -> "журнал операций временно заполнен"
                     SubmissionRejection.SUBMISSION_IN_PROGRESS -> "предыдущая сдача ещё обрабатывается"
                 },

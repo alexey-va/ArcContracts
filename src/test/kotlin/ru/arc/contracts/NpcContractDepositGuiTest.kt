@@ -19,12 +19,14 @@ import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Material
+import org.bukkit.NamespacedKey
 import org.bukkit.entity.Villager
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryType
 import org.bukkit.inventory.ItemStack
+import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.java.JavaPlugin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -162,7 +164,8 @@ class NpcContractDepositGuiTest {
         val cod = foodOrder(10, "food_cod", "minecraft:cod", "Сырая треска")
         val fish = foodOrder(10, "food_fish", PaperContractItems.ANY_RAW_FISH, "Любая сырая рыба")
         val expired = cod.copy(contract = cod.contract.copy(id = "expired", windowEndsAt = 1_001L))
-        var orders = listOf(cod, fish, expired, foodOrder(10))
+        val custom = foodOrder(10, "food_custom_catch", PaperContractItems.CUSTOM_CATCH, "Улов со спавна")
+        var orders = listOf(cod, fish, expired, foodOrder(10), custom)
         mockkObject(ContractsMenus, PaperOfflinePlayerData.Companion)
         mockkStatic(ContractsManager::class)
         try {
@@ -177,6 +180,26 @@ class NpcContractDepositGuiTest {
             exportContractDialog("hand-empty", screens.last())
             press("all")
             screens.last().id shouldBe "contracts.catalog"
+            val catchOrder = screens.last().buttons.single { plain.serialize(it.label).contains("Улов со спавна") }
+            plain.serialize(catchOrder.tooltip).contains("Проверка на спавне") shouldBe true
+            ContractBookAvailability.resolve(custom, 0, false) shouldBe ContractBookAvailability.ORIGIN_REQUIRED
+            ContractBookAvailability.resolve(custom, 10, true) shouldBe ContractBookAvailability.UNAVAILABLE
+            catchOrder.onClick.handle(context)
+            screens.last().id shouldBe "contracts.detail"
+            body().contains("Матео в баре на спавне") shouldBe true
+            body().contains("Проверка на спавне") shouldBe true
+            screens.last().numberInputs.isEmpty() shouldBe true
+            player.inventory.setItemInMainHand(ItemStack(Material.COD).apply {
+                editMeta {
+                    it.itemName(Component.text("Тунец"))
+                    // MockBukkit ignores item_name in isSimilar. Keep non-vanilla item data as on a real catch.
+                    it.persistentDataContainer.set(NamespacedKey("fixture", "id"), PersistentDataType.STRING, "tuna_fish")
+                }
+            })
+            commands.execute(player, arrayOf("hand"))
+            body().contains("Проверьте улов на спавне") shouldBe true
+            screens.last().buttons.map { it.id.value } shouldBe listOf("contracts_refresh", "contracts_all")
+            press("all")
             player.inventory.setItemInMainHand(ItemStack(Material.COD, 3))
             press("hand")
             screens.last().buttons.map { plain.serialize(it.label) } shouldBe
@@ -203,6 +226,21 @@ class NpcContractDepositGuiTest {
             press("refresh")
             body().contains("без переименования") shouldBe true
             screens.last().buttons.map { it.id.value } shouldBe listOf("contracts_refresh", "contracts_all")
+            withHarvest(paper) {
+                orders = listOf(
+                    foodOrder(10, "food_custom_harvest", PaperContractItems.CUSTOM_HARVEST, "Урожай с грядок"),
+                    foodOrder(10, "food_apple", "minecraft:apple", "Свежие яблоки"),
+                )
+                player.inventory.setItemInMainHand(crop("customcrops:tomato_silver_star", 2))
+                press("refresh")
+                body().contains("Помидор") shouldBe true
+                screens.last().buttons.map { plain.serialize(it.label) } shouldBe
+                    listOf("Урожай с грядок · Матео · 1💰/шт. ›", "Все заказы ›")
+                player.inventory.setItemInMainHand(ItemStack(Material.APPLE))
+                press("order_0")
+                screens.last().buttons.map { plain.serialize(it.label) } shouldBe
+                    listOf("Свежие яблоки · Матео · 1💰/шт. ›", "Все заказы ›")
+            }
             ContractOriginGate.canSubmit(player, "food_orders") shouldBe false
             verify(exactly = 0) { ContractsManager.submit(any(), any(), isNull(), isNull()) }
         } finally {
@@ -697,6 +735,70 @@ class NpcContractDepositGuiTest {
             unmockkObject(ContractOriginGate, NativePaperPlayerDataPersistence)
             unmockkStatic(ContractsManager::class)
             ContractsMenus.close()
+        }
+    }
+
+    @Test
+    fun `Mateo quotes mixed harvest together and never includes vanilla apples in the receipt`() {
+        val player = server.addPlayer()
+        val harvest = foodOrder(10, "food_custom_harvest", PaperContractItems.CUSTOM_HARVEST, "Урожай с грядок")
+        val orders = listOf(harvest.copy(minSubmissionQuantity = 4),
+            foodOrder(0, "food_apple", "minecraft:apple", "Свежие яблоки"),
+            foodOrder(10, "food_custom_catch", PaperContractItems.CUSTOM_CATCH, "Улов со спавна"))
+        withHarvest(paper) {
+            mockkObject(ContractOriginGate, NativePaperPlayerDataPersistence)
+            mockkStatic(ContractsManager::class)
+            try {
+                server.scheduler.cancelTasks(plugin)
+                NpcContractDepositGui.start(offlinePlayers = PaperOfflinePlayerData(dataRoot))
+                every { NativePaperPlayerDataPersistence.persist(player) } returns Unit
+                every { ContractOriginGate.canSubmit(player, "food_orders") } returns true
+                every { ContractsManager.currentPlayerViews(player.uniqueId, "food_orders", any(), any()) } returns orders
+                every { ContractsManager.quote(player, any(), any()) } answers {
+                    if (secondArg<String>() == harvest.contract.id && thirdArg<Int>() == 5)
+                        ContractSubmissionQuote(harvest.contract.id, 1000, player.uniqueId.toString(), 5, 500, 0, 1500)
+                    else null
+                }
+                every { ContractsManager.submit(player, any(), null, any()) } answers {
+                    val prepared = arg<PreparedContractInventory>(3)
+                    prepared.payloads.map { it.quantity } shouldBe listOf(2, 3)
+                    runBlocking { prepared.removeExact() } shouldBe ContractInventoryMutation.Confirmed
+                    CompletableFuture.completedFuture(ContractSubmissionOutcome.Committed(
+                        ContractSubmissionReceipt("produce-sale", player.uniqueId.toString(), 5, 500, 1600)))
+                }
+                NpcContractDepositGui.open(player, "food_orders")
+                val view = player.openInventory
+                val top = view.topInventory
+                top.getItem(0)!!.assertDeskTooltip()
+                top.getItem(0)!!.plainLore().any { "любого качества" in it } shouldBe true
+                top.getItem(2)!!.type shouldBe Material.BARRIER
+                top.getItem(2)!!.plainLore().any { "любого размера" in it } shouldBe true
+                val geometry = ContractDeskLayout.calculate(orders.size)
+                val apples = ItemStack(Material.APPLE, 7)
+                listOf(apples, crop("customcrops:cabbage", 2), crop("customcrops:tomato_golden_star", 3))
+                    .zip(geometry.depositSlots).forEach { (item, slot) ->
+                        view.setCursor(item)
+                        server.pluginManager.callEvent(InventoryClickEvent(view, InventoryType.SlotType.CONTAINER,
+                            slot, ClickType.LEFT, InventoryAction.PLACE_ALL))
+                        server.scheduler.performTicks(1)
+                        top.getItem(slot) shouldBe item
+                    }
+                fun button() = requireNotNull(top.getItem(geometry.saleSlot))
+                button().plainDisplayName() shouldBe "Продать доступные товары"
+                button().plainLore().any { "К сдаче: Урожай с грядок × 5" in it } shouldBe true
+                server.pluginManager.callEvent(InventoryClickEvent(view, InventoryType.SlotType.CONTAINER,
+                    geometry.saleSlot, ClickType.LEFT, InventoryAction.PICKUP_ALL))
+                server.scheduler.performTicks(5)
+                verify(exactly = 1) { ContractsManager.submit(player, any(), null, any()) }
+                button().plainLore().any { "Сдано: Урожай с грядок × 5" in it } shouldBe true
+                top.getItem(geometry.depositSlots.first()) shouldBe apples
+                player.closeInventory()
+                player.inventory.storageContents.filterNotNull() shouldBe listOf(apples)
+            } finally {
+                NpcContractDepositGui.shutdown()
+                unmockkObject(ContractOriginGate, NativePaperPlayerDataPersistence)
+                unmockkStatic(ContractsManager::class)
+            }
         }
     }
 

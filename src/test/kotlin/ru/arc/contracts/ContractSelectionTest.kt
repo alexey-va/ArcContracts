@@ -13,6 +13,47 @@ class ContractSelectionTest : StringSpec({
     )
     val candidates = listOf(order("forge_one"), order("forge_two"), order("guild_one", "guild"), order("guild_two", "guild"))
 
+    "only the leader appends a full group's new orders without changing the saved draw or terms" {
+        val food = (1..21).map { order("food_$it", "food_orders") }
+        val catalog = food + order("food_harvest", "food_orders") + order("food_catch", "food_orders")
+        val oldPolicy = policy.copy(perGroupOverrides = mapOf("food_orders" to 21))
+        val newPolicy = oldPolicy.copy(perGroupOverrides = mapOf("food_orders" to 23))
+        val original = ContractSelectionPlanner.plan(week, candidates + food, oldPolicy, 25_000, emptyList(), emptyList())
+        val store = SelectionStore().apply { plan = original }
+        val publisher = ContractSelectionPublisher(store)
+        val updated = candidates + catalog.map { it.copy(payoutMinorPerUnit = 20) }
+        suspend fun refresh(leader: Boolean, selection: ContractSelectionPolicy) =
+            publisher.refresh(week, leader, updated, selection, 25_000, emptyList(), emptyList(), emptySet())
+        refresh(false, newPolicy)
+        publisher.current(week) shouldBe original
+        refresh(true, oldPolicy)
+        refresh(true, policy.copy(perGroupOverrides = mapOf("food_orders" to 22)))
+        store.commits shouldBe 0
+        refresh(true, newPolicy)
+        val expanded = requireNotNull(store.plan).validated()
+        expanded.orders.take(original.orders.size) shouldBe original.orders
+        expanded.reasons.filterKeys { it in original.reasons } shouldBe original.reasons
+        expanded.orders.drop(original.orders.size).map { it.id }.toSet() shouldBe setOf("food_harvest", "food_catch")
+        refresh(true, newPolicy)
+        store.commits shouldBe 1
+        store.plan shouldBe expanded
+    }
+
+    "expansion reserves paid and held obligations and never replaces an order to find more budget" {
+        val original = ContractSelectionPlanner.plan(week, candidates, policy, 3_000, emptyList(), emptyList())
+        val store = SelectionStore().apply { plan = original }
+        val publisher = ContractSelectionPublisher(store)
+        val held = ResourceContractRecord.empty(order("held", "bank"))
+        val expanded = policy.copy(perGroupOverrides = mapOf("forge" to 2))
+        publisher.refresh(week, true, candidates, expanded, 3_000, emptyList(), listOf(held), setOf(held.stateId))
+        val saved = requireNotNull(store.plan).validated()
+        saved.orders shouldBe original.orders + held.definitionSnapshot!!
+        saved.orders.sumOf { it.budgetMinor } shouldBe 3_000L
+        publisher.refresh(week, true, candidates, expanded, 3_000, emptyList(), emptyList(), emptySet())
+        store.plan shouldBe saved
+        store.commits shouldBe 1
+    }
+
     "failed durable publication stays closed and retries the exact cached plan" {
         val store = SelectionStore()
         val publisher = ContractSelectionPublisher(store)

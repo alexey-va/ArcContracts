@@ -91,6 +91,8 @@ dependencies {
         exclude(group = "*", module = "*")
     }
     compileOnly("ru.ruscrafting.thirdparty:rediseconomy:4.5.12")
+    compileOnly("com.github.LoneDev6:api-itemsadder:3.6.1") { isTransitive = false }
+    compileOnly("net.momirealms:custom-fishing:2.3.24") { isTransitive = false }
     compileOnly("com.github.MilkBowl:VaultAPI:1.7") {
         exclude(group = "org.bukkit", module = "bukkit")
     }
@@ -111,6 +113,8 @@ dependencies {
         exclude(group = "*", module = "*")
     }
     testImplementation("ru.ruscrafting.thirdparty:rediseconomy:4.5.12")
+    testImplementation("com.github.LoneDev6:api-itemsadder:3.6.1") { isTransitive = false }
+    testImplementation("net.momirealms:custom-fishing:2.3.24") { isTransitive = false }
     testImplementation("com.github.MilkBowl:VaultAPI:1.7") {
         exclude(group = "org.bukkit", module = "bukkit")
     }
