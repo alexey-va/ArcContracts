@@ -17,10 +17,13 @@ defaults:
       tooltip: "<#e8dfd2>Открыть заказы этого источника · открыто: <orders>."
     catalog:
       title: "<#f4d87a><bold>Книга заказов"
-      summary: "<#e8dfd2>Заказов: <orders> · можно сдать сейчас: <ready> · нужная партия уже в инвентаре: <with_items>.\nВыберите заказ — карточка покажет точные условия."
-      empty: "<#e8dfd2>Сейчас открытых заказов нет. Обновите книгу немного позже."
+      orders: "<#e8dfd2>Заказов"
+      stocked: "<#e8dfd2>Товар собран"
+      ready: "<#e8dfd2>Можно сдать"
+      page: "<#e8dfd2>Страница <page> <#d7b486>из <pages>"
+      empty: "<#e8dfd2>Сейчас открытых заказов нет. Загляните позже."
       items-missing: "<#ff6b61>Не хватает: <missing> шт."
-      page-tooltip: "<#e8dfd2>Перейти к другой странице заказов."
+      page-tooltip: "<#e8dfd2>Заказы <first>–<last> из <orders>"
       refresh-tooltip: "<#e8dfd2>Проверить, появились ли новые заказы."
     pagination:
       previous: "Предыдущая страница"

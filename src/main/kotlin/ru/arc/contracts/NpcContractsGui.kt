@@ -12,11 +12,13 @@ import ru.arc.config.Config
 import ru.arc.config.ConfigManager
 import ru.arc.core.LifecycleTaskScope
 import ru.arc.core.whenCompleteSync
+import ru.arc.paper.menu.DialogDecoration
 import ru.arc.paper.menu.DialogTables
 import ru.arc.paper.menu.PaperDialogActionId
 import ru.arc.paper.menu.PaperDialogBody
 import ru.arc.paper.menu.PaperDialogButton
 import ru.arc.paper.menu.PaperDialogInputId
+import ru.arc.paper.menu.PaperDialogNavigation
 import ru.arc.paper.menu.PaperDialogNumberRangeInput
 import ru.arc.paper.menu.PaperDialogScreen
 import ru.arc.util.TextUtils
@@ -172,8 +174,6 @@ object NpcContractsGui {
         val pages = ((entries.size + PAGE_SIZE - 1) / PAGE_SIZE).coerceAtLeast(1)
         val page = requestedPage.coerceIn(0, pages - 1)
         val pageEntries = entries.drop(page * PAGE_SIZE).take(PAGE_SIZE)
-        val ready = entries.count { it.availability == ContractBookAvailability.READY }
-        val withItems = entries.count { it.available >= it.view.minSubmissionQuantity }
         val buttonWidth = if (byHand) BUTTON_WIDTH else HALF_BUTTON_WIDTH
         val buttons = mutableListOf<PaperDialogButton>()
         pageEntries.forEachIndexed { index, entry ->
@@ -189,16 +189,6 @@ object NpcContractsGui {
                 } else showDetail(player, group, entry.view.contract.id, null)
             }
         }
-        if (page > 0) buttons += PaperDialogButton(
-            action("previous"), light("‹ ${dialogPlain("all", "pagination.previous", "Предыдущая страница")}", PAGE_COLOR),
-            tooltip(dialogText("all", "catalog.page-tooltip", "<#e8dfd2>Перейти к другой странице заказов.")),
-            width = buttonWidth,
-        ) { showList(player, group, page - 1, byHand) }
-        if (page + 1 < pages) buttons += PaperDialogButton(
-            action("next"), light("${dialogPlain("all", "pagination.next", "Следующая страница")} ›", PAGE_COLOR),
-            tooltip(dialogText("all", "catalog.page-tooltip", "<#e8dfd2>Перейти к другой странице заказов.")),
-            width = buttonWidth,
-        ) { showList(player, group, page + 1, byHand) }
         if (pageEntries.isEmpty()) buttons += PaperDialogButton(
             action("refresh"), dialogText(group, "buttons.refresh", "<#f4d87a>Обновить заказы"),
             tooltip(dialogText(group, "catalog.refresh-tooltip", "<#e8dfd2>Проверить, появились ли новые заказы.")),
@@ -211,23 +201,67 @@ object NpcContractsGui {
         ) { showList(it.player, "all", 0) }
         else if (group == "all") buttons += handButton()
 
+        fun pageLabel(index: Int) = dialogText(
+            group, "catalog.page", "<#e8dfd2>Страница <page> <#d7b486>из <pages>",
+            "page" to light((index + 1).toString(), TRADE_COLOR).decorate(TextDecoration.BOLD),
+            "pages" to light(pages.toString(), WHITE),
+        )
+
+        fun pageButton(target: Int): PaperDialogButton? {
+            if (target !in 0 until pages) return null
+            val previous = target < page
+            val id = if (previous) "previous" else "next"
+            val caption = light(dialogPlain("all", "pagination.$id",
+                if (previous) "Предыдущая страница" else "Следующая страница"), PAGE_COLOR)
+            val range = dialogText(
+                group, "catalog.page-tooltip", "<#e8dfd2>Заказы <first>–<last> из <orders>",
+                "first" to light((target * PAGE_SIZE + 1).toString(), WHITE),
+                "last" to light(minOf((target + 1) * PAGE_SIZE, entries.size).toString(), WHITE),
+                "orders" to light(entries.size.toString(), WHITE),
+            )
+            val button = PaperDialogButton(action(id), caption, tooltip(pageLabel(target), range), width = buttonWidth) {
+                showList(it.player, group, target, byHand)
+            }
+            return if (previous) PaperDialogNavigation.previous(button, caption) else PaperDialogNavigation.next(button, caption)
+        }
+
+        val summary = when {
+            held != null -> PaperDialogBody(handSummary(held, entries.size), BODY_WIDTH)
+            entries.isEmpty() -> PaperDialogBody(dialogText(group, "catalog.empty",
+                "<#e8dfd2>Сейчас открытых заказов нет. Загляните позже."), BODY_WIDTH)
+            else -> catalogSummary(group, entries)
+        }
+        // Keep the summary and page heading in one native text block so four button rows fit at GUI height 240.
+        val header = if (pages == 1) summary else {
+            val heading = DialogDecoration.library().headingBody(pageLabel(page), BODY_WIDTH, DialogDecoration.HeadingStyle.DIAMOND)
+            PaperDialogBody(Component.empty().append(summary.text).append(Component.text("\n\n")).append(heading.text), BODY_WIDTH)
+        }
         val screen = PaperDialogScreen(
             id = if (byHand) "contracts.hand" else "contracts.catalog",
             title = if (byHand) dialogText(group, "hand.title", "<#f4d87a><bold>Заказы по предмету")
                 else dialogText(group, "catalog.title", "<#f4d87a><bold>Книга заказов"),
-            body = listOf(PaperDialogBody(if (held != null) handSummary(held, entries.size) else dialogText(
-                group,
-                if (entries.isEmpty()) "catalog.empty" else "catalog.summary",
-                if (entries.isEmpty()) "<#e8dfd2>Сейчас открытых заказов нет. Обновите книгу немного позже."
-                else "<#e8dfd2>Заказов: <orders> · можно сдать сейчас: <ready> · нужная партия уже в инвентаре: <with_items>.\nВыберите заказ — карточка покажет точные условия.",
-                "orders" to light(entries.size.toString(), WHITE),
-                "ready" to light(ready.toString(), SUCCESS_COLOR),
-                "with_items" to light(withItems.toString(), TRADE_COLOR),
-            ), BODY_WIDTH)),
+            body = listOf(header),
             buttons = buttons,
             columns = if (byHand) 1 else 2,
         )
-        showDialog(player, screen) { showList(player, group, page, byHand) }
+        val paged = PaperDialogNavigation.bottom(screen, pageButton(page - 1), pageButton(page + 1))
+        showDialog(player, paged) { showList(player, group, page, byHand) }
+    }
+
+    private fun catalogSummary(group: String, entries: List<CatalogEntry>): PaperDialogBody {
+        val stocked = entries.count { it.available >= it.view.minSubmissionQuantity }
+        val ready = entries.count { it.availability == ContractBookAvailability.READY }
+        fun count(value: Int, color: TextColor) =
+            light(value.toString(), if (value == 0) WARM_COLOR else color).decorate(TextDecoration.BOLD)
+        return DialogTables.factsBody(
+            listOf(
+                dialogText(group, "catalog.orders", "<#e8dfd2>Заказов") to count(entries.size, WHITE),
+                dialogText(group, "catalog.stocked", "<#e8dfd2>Товар собран") to count(stocked, TRADE_COLOR),
+                dialogText(group, "catalog.ready", "<#e8dfd2>Можно сдать") to count(ready, SUCCESS_COLOR),
+            ),
+            DialogTables.FactsLayout.METRICS,
+            DialogTables.PanelSpec(DialogTables.PanelSkin.COCOA, BODY_WIDTH, 3, false),
+        )
     }
 
     private fun ResourceContractView.sameOrder(other: ResourceContractView): Boolean =

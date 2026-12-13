@@ -152,6 +152,87 @@ class NpcContractDepositGuiTest {
     }
 
     @Test
+    fun `catalog pages show whole book counts and navigate only to existing order ranges`() {
+        val player = server.addPlayer("Reader")
+        val plain = PlainTextComponentSerializer.plainText()
+        val context = mockk<PaperDialogClickContext>()
+        every { context.player } returns player
+        val screens = mutableListOf<PaperDialogScreen>()
+        fun button(id: String) = screens.last().buttons.single { it.id.value == "contracts_$id" }
+        fun press(id: String) = button(id).onClick.handle(context)
+        fun ids() = screens.last().buttons.map { it.id.value.removePrefix("contracts_") }
+        val names = listOf(
+            "Улов со спавна", "Свежие яблоки", "Красные грибы", "Пшеница для кухни", "Яйца для кухни", "Светящиеся ягоды",
+            "Сырая курятина", "Сырой картофель", "Сырая крольчатина", "Сырая свинина", "Ломтики арбуза", "Иглобрюх",
+            "Свежая морковь", "Сладкие ягоды", "Сырая баранина", "Любая сырая рыба", "Сырая треска", "Сырой лосось",
+            "Свежая свёкла", "Тропическая рыба", "Сырая говядина", "Коричневые грибы", "Урожай с грядок",
+        )
+        var orders = names.mapIndexed { index, name ->
+            foodOrder(10, "order_$index", if (index == 1) "minecraft:apple" else "minecraft:cod", name)
+        }
+        mockkObject(ContractsMenus, PaperOfflinePlayerData.Companion)
+        mockkStatic(ContractsManager::class)
+        try {
+            every { PaperOfflinePlayerData.capture(server) } returns PaperOfflinePlayerData(dataRoot)
+            every { ContractsMenus.beginDialogFlow(player) } returns Unit
+            every { ContractsMenus.openDialog(player, any(), any(), any()) } answers { screens += secondArg<PaperDialogScreen>() }
+            every { ContractsManager.currentPlayerViews(player.uniqueId, "food_orders", any(), any()) } answers { orders }
+            every { ContractsManager.currentPlayerViews(player.uniqueId, null, any(), any()) } answers { orders }
+            NpcContractsGui.start()
+            player.gameMode = org.bukkit.GameMode.CREATIVE
+            NpcContractsGui.openList(player, "food_orders")
+            for (page in 1..4) {
+                val screen = screens.last()
+                exportContractDialog("catalog-$page", screen)
+                val header = plain.serialize(screen.body.single().text)
+                val facts = header.substringBefore("Страница")
+                listOf("Заказов", "Товар собран", "Можно сдать", "23").all { it in facts } shouldBe true
+                facts.filter(Char::isDigit) shouldBe "2300"
+                header.contains("Страница $page из 4") shouldBe true
+                screen.buttons.filter { it.id.value.startsWith("contracts_order_") }.map { plain.serialize(it.label) } shouldBe
+                    names.chunked(6)[page - 1].map { "$it ›" }
+                ids().filterNot { it.startsWith("order_") } shouldBe listOfNotNull(
+                    "previous".takeIf { page > 1 }, "next".takeIf { page < 4 },
+                )
+                if (page == 1) plain.serialize(button("next").label) shouldBe "Следующая страница ›"
+                if (page == 3) plain.serialize(button("next").tooltip).contains("Заказы 19–23 из 23") shouldBe true
+                if (page < 4) press("next")
+            }
+            plain.serialize(button("previous").label) shouldBe "‹ Предыдущая страница"
+            plain.serialize(button("previous").tooltip).contains("Страница 3 из 4") shouldBe true
+            player.inventory.setItemInMainHand(ItemStack(Material.APPLE))
+            press("previous")
+            plain.serialize(screens.last().body.single().text).contains("Страница 3 из 4") shouldBe true
+            plain.serialize(screens.last().body.single().text).substringBefore("Страница").filter(Char::isDigit) shouldBe "2310"
+            exportContractDialog("catalog-stocked", screens.last())
+            orders = orders.take(6)
+            press("previous")
+            plain.serialize(screens.last().body.single().text).contains("Страница") shouldBe false
+            ids() shouldBe (0..5).map { "order_$it" }
+            exportContractDialog("catalog-short", screens.last())
+            orders = emptyList()
+            NpcContractsGui.openList(player, "food_orders")
+            ids() shouldBe listOf("refresh")
+            plain.serialize(screens.last().body.single().text).contains("открытых заказов нет") shouldBe true
+            exportContractDialog("catalog-empty", screens.last())
+            orders = (1..13).map { foodOrder(10, "apples_$it", "minecraft:apple", "Яблоки $it") }
+            NpcContractsGui.openList(player)
+            ids().takeLast(2) shouldBe listOf("hand", "next")
+            press("hand")
+            ids().takeLast(2) shouldBe listOf("all", "next")
+            press("next")
+            ids().takeLast(3) shouldBe listOf("all", "previous", "next")
+            plain.serialize(screens.last().body.single().text).contains("Страница 2 из 3") shouldBe true
+            ContractOriginGate.canSubmit(player, "food_orders") shouldBe false
+            verify(exactly = 0) { ContractsManager.submit(any(), any(), isNull(), isNull()) }
+        } finally {
+            NpcContractsGui.shutdown()
+            unmockkStatic(ContractsManager::class)
+            unmockkObject(ContractsMenus, PaperOfflinePlayerData.Companion)
+        }
+    }
+
+    @Test
     fun `hand search follows plain item rules and rechecks the order without opening a remote desk`() {
         val player = server.addPlayer("Reader")
         val plain = PlainTextComponentSerializer.plainText()

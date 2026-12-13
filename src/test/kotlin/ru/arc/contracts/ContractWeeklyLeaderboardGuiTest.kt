@@ -8,6 +8,7 @@ import io.mockk.unmockkObject
 import io.mockk.verify
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.TextComponent
+import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.plugin.java.JavaPlugin
@@ -132,7 +133,9 @@ internal fun previewText(component: Component): String = LegacyComponentSerializ
 
 internal fun exportContractDialog(name: String, screen: PaperDialogScreen) = exportContractPreview(name, mapOf(
     "title" to previewText(screen.title),
-    "body" to screen.body.map { mapOf("text" to previewText(it.text), "width" to it.width) },
+    "body" to screen.body.map {
+        mapOf("text" to previewText(it.text), "width" to it.width, "component" to GsonComponentSerializer.gson().serializeToTree(it.text))
+    },
     "buttons" to screen.buttons.map { mapOf("label" to previewText(it.label), "tooltip" to previewText(it.tooltip), "width" to it.width) },
     "columns" to screen.columns,
     "glyphs" to previewGlyphs(screen.body.map { it.text }),
