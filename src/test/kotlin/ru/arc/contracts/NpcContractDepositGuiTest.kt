@@ -856,7 +856,7 @@ class NpcContractDepositGuiTest {
                 top.getItem(2)!!.plainLore().any { "любого размера" in it } shouldBe true
                 val geometry = ContractDeskLayout.calculate(orders.size)
                 val apples = ItemStack(Material.APPLE, 7)
-                listOf(apples, crop("customcrops:cabbage", 2), crop("customcrops:tomato_golden_star", 3))
+                listOf(apples, crop("customcrops:cabbage", 2), crop("customcrops:strawberry_golden_star", 3))
                     .zip(geometry.depositSlots).forEach { (item, slot) ->
                         view.setCursor(item)
                         server.pluginManager.callEvent(InventoryClickEvent(view, InventoryType.SlotType.CONTAINER,

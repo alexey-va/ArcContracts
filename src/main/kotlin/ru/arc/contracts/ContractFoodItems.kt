@@ -39,8 +39,8 @@ internal object HarvestItems {
     fun ready() = ItemsAdder.areItemsLoaded()
 
     private val ids = buildSet {
-        for (crop in listOf("cabbage", "chinese_cabbage", "corn", "eggplant", "garlic", "grape",
-            "hop", "pepper", "pineapple", "pitaya", "tomato")) {
+        for (crop in listOf("blueberry", "cabbage", "cherry", "chinese_cabbage", "corn", "eggplant",
+            "garlic", "grape", "hop", "pepper", "pineapple", "pitaya", "strawberry", "tomato")) {
             add("customcrops:$crop")
             add("customcrops:${crop}_silver_star")
             add("customcrops:${crop}_golden_star")

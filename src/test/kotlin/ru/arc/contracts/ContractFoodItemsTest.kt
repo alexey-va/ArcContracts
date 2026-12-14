@@ -66,8 +66,9 @@ class ContractFoodItemsTest {
             val player = paper.addPlayer("Farmer")
             val plain = ItemStack(Material.APPLE, 7)
             val tomato = crop("customcrops:tomato", 3)
-            val rare = crop("customcrops:pitaya_golden_star", 4)
-            val renamed = tomato.clone().apply { editMeta { it.customName(Component.text("Другой плод")) } }
+            val blueberry = crop("customcrops:blueberry_golden_star", 4)
+            val renamed = blueberry.clone().apply { editMeta { it.customName(Component.text("Другой плод")) } }
+            val imitation = blueberry.clone().apply { editMeta { it.persistentDataContainer.remove(testId) } }
             val produce = PaperContractItems.CUSTOM_HARVEST
             PaperContractItems.keyOf(tomato) shouldBe null
             PaperContractItems.keyOf(plain) shouldBe "minecraft:apple"
@@ -77,21 +78,25 @@ class ContractFoodItemsTest {
                 PaperContractItems.available(produce) shouldBe false
                 PaperContractItems.keyOf(plain) shouldBe "minecraft:apple"
                 harvestReady(true)
-                for (id in listOf("cabbage", "chinese_cabbage", "corn", "eggplant", "garlic", "grape",
-                    "hop", "pepper", "pineapple", "pitaya", "tomato")) {
+                for (id in listOf("blueberry", "cabbage", "cherry", "chinese_cabbage", "corn", "eggplant",
+                    "garlic", "grape", "hop", "pepper", "pineapple", "pitaya", "strawberry", "tomato")) {
                     for (suffix in listOf("", "_silver_star", "_golden_star")) {
                         PaperContractItems.keyOf(crop("customcrops:$id$suffix")) shouldBe produce
                     }
                 }
                 PaperContractItems.keyOf(crop("customcrops:golden_tomato")) shouldBe produce
                 listOf("tomato_seeds", "tomato_stage_1", "tomato_stage_golden", "gigantic_tomato",
+                    "blueberry_seeds", "cherry_seeds", "strawberry_seeds", "watering_can_1",
+                    "cherry_stage_1", "cherry_star", "gigantic_cherry",
                     "apple", "redpacket", "tomato_star", "Tomato").forEach {
                     PaperContractItems.keyOf(crop("customcrops:$it")) shouldBe null
                 }
                 PaperContractItems.keyOf(crop("other:tomato")) shouldBe null
+                PaperContractItems.keyOf(crop("food_and_produce:strawberry")) shouldBe null
+                PaperContractItems.keyOf(imitation) shouldBe null
                 PaperContractItems.keyOf(renamed) shouldBe null
-                PaperContractItems.keyOf(tomato.withType(Material.PAPER)) shouldBe null
-                listOf(plain, tomato, rare, renamed).forEachIndexed(player.inventory::setItem)
+                PaperContractItems.keyOf(blueberry.withType(Material.PAPER)) shouldBe null
+                listOf(plain, tomato, blueberry, renamed, imitation).forEachIndexed(player.inventory::setItem)
                 PaperContractItems.countMatching(player, produce) shouldBe 7
                 PaperContractItems.countMatching(player, "minecraft:apple") shouldBe 7
                 every { CustomStack.byItemStack(any()) } throws NoSuchMethodError("incompatible API")
