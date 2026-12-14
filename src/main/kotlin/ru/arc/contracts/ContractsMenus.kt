@@ -70,7 +70,7 @@ internal object ContractsMenus {
         onDismiss: () -> Unit = {},
     ) {
         requireNotNull(dialogRuntime) { "ArcContracts dialog runtime is not initialized" }
-            .open(player, screen, reopen, onDismiss)
+            .openInFlow(player, screen, reopen, onDismiss)
     }
 
     fun item(

@@ -74,6 +74,15 @@ class ContractsConfigTest : StringSpec({
         order.budgetMinor shouldBe 5_000_000L
         order.targetQuantity shouldBe 20_000L
         order.group shouldBe "forge_orders"
+
+        val snapshot = ContractsConfig.fromSnapshot(root).validated()
+        val firstCatalog = snapshot.resourceOrders()
+        (firstCatalog === snapshot.resourceOrders()) shouldBe true
+        shouldThrow<UnsupportedOperationException> { (firstCatalog as MutableList<ResourceContractDefinition>).clear() }
+        val file = modules.resolve("contracts.yml")
+        Files.writeString(file, Files.readString(file).replace("2.50", "2.75"))
+        ContractsConfig.fromSnapshot(root).validated().resourceOrders().single().payoutMinorPerUnit shouldBe 275L
+        snapshot.resourceOrders().single() shouldBe order
     }
 
     "rejects aggregate order budgets above the network envelope" {

@@ -530,7 +530,17 @@ open class ContractsConfig(
         private val ID_PATTERN = Regex("[a-z0-9][a-z0-9_-]{2,63}")
         private val NAMESPACED_KEY_PATTERN = Regex("[a-z0-9_.-]+:[a-z0-9_./-]+")
 
-        fun fromSnapshot(dataPath: Path): ContractsConfig = ContractsConfig(Config(dataPath, "modules/contracts.yml"))
+        // Runtime reload replaces this whole snapshot. Only its static inputs are reusable:
+        // reservations, demand, week, prices and the selected plan still come from each refresh.
+        fun fromSnapshot(dataPath: Path): ContractsConfig = object : ContractsConfig(Config(dataPath, "modules/contracts.yml")) {
+            override val serverWeeklyBudgetMinor by lazy { super.serverWeeklyBudgetMinor }
+            override val selectionPolicy by lazy {
+                val policy = super.selectionPolicy
+                policy.copy(perGroupOverrides = java.util.Map.copyOf(policy.perGroupOverrides))
+            }
+            private val catalog by lazy { java.util.List.copyOf(super.resourceOrders()) }
+            override fun resourceOrders(): List<ResourceContractDefinition> = catalog
+        }
 
         fun fromFile(dataPath: Path): ContractsConfig =
             ContractsConfig(ConfigManager.of(dataPath, "modules/contracts.yml"))

@@ -247,14 +247,16 @@ object ContractsManager {
                 gson = ContractsRuntime.gson,
                 config = { requireNotNull(configRef.get()) },
                 leader = { isLeader() },
-                records = {
-                    val missing = newRepo.allNow().filter { it.definitionSnapshot == null }.map { it.stateId }.toSet()
+                records = records@ {
+                    val records = newRepo.allNow()
+                    if (records.none { it.definitionSnapshot == null }) return@records records
+                    val missing = records.filter { it.definitionSnapshot == null }.map { it.stateId }.toSet()
                     val snapshots = newJournalRepo.allNow().filter { it.definitionSnapshot != null &&
                         ResourceContractRecord.stateId(it.contractId, it.contractWindowStartsAt) in missing }
                         .groupBy { ResourceContractRecord.stateId(it.contractId, it.contractWindowStartsAt) }
                         .mapValues { (_, journals) -> ContractDynamicPricingUpgrade.legacyJournalSnapshot(
                             journals.map { requireNotNull(it.definitionSnapshot) }) }
-                    newRepo.allNow().map { record ->
+                    records.map { record ->
                         if (record.definitionSnapshot != null) record
                         else record.copy(definitionSnapshot = snapshots[record.stateId])
                     }
