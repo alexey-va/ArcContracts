@@ -11,6 +11,7 @@ import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import net.citizensnpcs.api.CitizensAPI
 import net.citizensnpcs.api.event.NPCRightClickEvent
+import net.citizensnpcs.api.npc.MetadataStore
 import net.citizensnpcs.api.npc.NPC
 import net.citizensnpcs.api.npc.NPCRegistry
 import net.kyori.adventure.text.Component
@@ -144,6 +145,77 @@ class NpcContractDepositGuiTest {
             click()
             ContractOriginGate.canSubmit(player, "food_orders") shouldBe false
             verify(exactly = 1) { NpcContractDepositGui.open(player, "food_orders", 0) }
+        } finally {
+            ContractOriginGate.revoke(player.uniqueId)
+            unmockkObject(NpcContractDepositGui)
+            unmockkStatic(CitizensAPI::class)
+        }
+    }
+
+    @Test
+    fun `shared NPC menus leave the verified deposit grant for the contracts button`() {
+        paper.createSimplePlugin("Citizens")
+        val spawn = paper.addSimpleWorld(ContractOriginGate.ORIGIN_WORLD)
+        val player = paper.addPlayer("Buyer").also { it.teleport(spawn.spawnLocation) }
+        val actor = mockk<Villager> {
+            every { world } returns spawn
+            every { location } returns spawn.spawnLocation
+        }
+        val routes = mapOf(390 to "guild_orders", 439 to "food_orders", 350 to "forge_orders")
+        val marker = "arc-origin-contract-desk-click"
+        val npcs = routes.mapValues { (npcId, _) ->
+            var markedEvent: Any? = null
+            val metadata = mockk<MetadataStore> {
+                every { set(marker, any()) } answers { markedEvent = secondArg<Any>() }
+                every { get<Any>(marker) } answers { markedEvent }
+            }
+            mockk<NPC> {
+                every { id } returns npcId
+                every { isSpawned } returns true
+                every { entity } returns actor
+                every { data() } returns metadata
+            }
+        }
+        val registry = mockk<NPCRegistry> { every { getById(any()) } answers { npcs[firstArg<Int>()] } }
+        val listener = ContractNpcAccessListener()
+        val commands = ContractsCommands(server.servicesManager)
+        val opened = mutableListOf<String>()
+        mockkStatic(CitizensAPI::class)
+        mockkObject(NpcContractDepositGui)
+        try {
+            every { CitizensAPI.getNPCRegistry() } returns registry
+            every { NpcContractDepositGui.open(player, any(), 0) } answers { opened += secondArg<String>() }
+            fun click(npcId: Int, mark: Boolean = true, cancel: Boolean = false) {
+                val npc = npcs.getValue(npcId)
+                val event = NPCRightClickEvent(npc, player)
+                listener.onNpcRightClick(event)
+                if (mark) npc.data().set(marker, event)
+                event.setDelayedCancellation(true)
+                event.isCancelled = cancel
+                listener.revokeCancelledNpcClick(event)
+            }
+
+            for (npcId in listOf(390, 439)) {
+                val group = routes.getValue(npcId)
+                opened.clear()
+                click(npcId)
+                ContractOriginGate.canSubmit(player, group) shouldBe true
+                opened shouldBe emptyList()
+                commands.execute(player, arrayOf("open", group))
+                opened shouldBe listOf(group)
+
+                click(npcId, cancel = true)
+                ContractOriginGate.canSubmit(player, group) shouldBe false
+                opened shouldBe listOf(group)
+
+                // Citizens also sets delayed cancellation with a name tag in hand.
+                click(npcId, mark = false)
+                ContractOriginGate.canSubmit(player, group) shouldBe true
+                opened shouldBe listOf(group, group)
+            }
+            opened.clear()
+            click(350)
+            opened shouldBe listOf("forge_orders")
         } finally {
             ContractOriginGate.revoke(player.uniqueId)
             unmockkObject(NpcContractDepositGui)
@@ -291,7 +363,7 @@ class NpcContractDepositGuiTest {
             press("order_0")
             screens.last().id shouldBe "contracts.detail"
             body().contains("Матео в баре на спавне") shouldBe true
-            body().contains("Shift+ПКМ") shouldBe true
+            body().contains("Сдать продукты") shouldBe true
             exportContractDialog("hand-detail", screens.last())
             player.inventory.itemInMainHand shouldBe ItemStack(Material.COD, 3)
             commands.execute(player, arrayOf("hand"))
@@ -349,7 +421,7 @@ class NpcContractDepositGuiTest {
                 }
                 every { ContractsManager.submit(player, any(), null, any()) } returns CompletableFuture.completedFuture(outcome)
                 NpcContractDepositGui.open(player, "food_orders")
-                plain.serialize(requireNotNull(player.nextComponentMessage())).contains("Shift+ПКМ") shouldBe true
+                plain.serialize(requireNotNull(player.nextComponentMessage())).contains("выйти на смену") shouldBe true
                 val view = player.openInventory
                 view.setCursor(ItemStack(Material.BROWN_MUSHROOM, 3))
                 server.pluginManager.callEvent(InventoryClickEvent(view, InventoryType.SlotType.CONTAINER,

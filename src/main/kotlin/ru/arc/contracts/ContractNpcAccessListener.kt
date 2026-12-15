@@ -16,17 +16,27 @@ class ContractNpcAccessListener : Listener {
             ContractOriginGate.revoke(player.uniqueId)
             return
         }
-        // The existing Citizens CommandTrait opens the GUI after this event.
-        // Grant first so that command remains a harmless follow-up bridge.
+        // Complete the grant before any optional Citizens command runs.
         ContractOriginGate.grantFromNpcClick(player, event.npc)
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = false)
     fun revokeCancelledNpcClick(event: NPCRightClickEvent) {
-        if (event.isCancelled) ContractOriginGate.revoke(event.clicker.uniqueId)
-        else ContractOriginGate.groupForNpc(event.npc.id)?.let { group ->
-            if (ContractOriginGate.canSubmit(event.clicker, group)) NpcContractDepositGui.open(event.clicker, group)
+        val player = event.clicker
+        if (event.isCancelled) {
+            ContractOriginGate.revoke(player.uniqueId)
+            return
         }
+        val npcId = event.npc.id
+        val group = ContractOriginGate.groupForNpc(npcId) ?: return
+        if (!ContractOriginGate.canSubmit(player, group)) return
+
+        // ArcOrigin shows a choice on this click. Its contracts button uses the same grant.
+        val sharedDesk = (npcId == 390 && group == "guild_orders") || (npcId == 439 && group == "food_orders")
+        if (sharedDesk && event.isDelayedCancellation &&
+            event.npc.data().get<Any>("arc-origin-contract-desk-click") === event
+        ) return
+        NpcContractDepositGui.open(player, group)
     }
 
     @EventHandler
