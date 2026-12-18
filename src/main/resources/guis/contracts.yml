@@ -128,7 +128,7 @@ boards:
         tooltip: "<#e8dfd2>Заказы всех источников · открыто: <orders>."
   bank_orders:
     desk-title: "<#20252b>Закупки палаты сделок"
-    name: "Банк"
+    name: "Палата сделок"
     speaker: "Фома"
     availability:
       origin-required: "<yellow>Сдача: Фома в палате сделок на спавне"

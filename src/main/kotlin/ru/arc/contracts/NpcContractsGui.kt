@@ -623,7 +623,7 @@ object NpcContractsGui {
     private fun groupName(group: String): String = boardString(group, "name", when (group) {
         "all" -> "Все заказы"
         "forge_orders" -> "Кузница"
-        "bank_orders" -> "Банк"
+        "bank_orders" -> "Палата сделок"
         "guild_orders" -> "Гильдия"
         "food_orders" -> "Продукты для бара"
         else -> "Заказы"
