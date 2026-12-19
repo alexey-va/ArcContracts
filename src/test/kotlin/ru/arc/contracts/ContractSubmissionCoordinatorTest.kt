@@ -355,51 +355,49 @@ class ContractSubmissionCoordinatorTest : StringSpec({
         }
     }
 
-    "recovers a crash after proven payout by idempotently committing state" {
-        val plan =
-            ResourceContractEngine.plan(
+    "a failed final journal write leaves a paid submission that recovers without repeating payment" {
+        runTest {
+            val events = mutableListOf<String>()
+            val id = "paid-crash"
+            val persistence = FakePersistence(
                 definition,
-                ResourceContractState.empty(definition),
-                "paid-crash",
-                "player-1",
-                8,
-                1_500L,
-            ) as ContractSubmissionPlan.Accepted
-        val prepared =
-            ContractSubmissionJournalEngine.prepare(
-                definition,
-                plan,
-                listOf(EscrowedItemPayload.capture(definition.itemKey, 8, byteArrayOf(1, 2, 3))),
-                1_500L,
+                events,
+                failPersistJournalStatuses = setOf(ContractSubmissionJournalStatus.CONTRACT_COMMITTED),
             )
-        val escrowed =
-            ContractSubmissionJournalEngine.confirmItemsEscrowed(
-                ContractSubmissionJournalEngine.beginItemRemoval(prepared, 1_501L),
-                1_502L,
-            )
-        val paid =
-            ContractSubmissionJournalEngine.confirmPaid(
-                ContractSubmissionJournalEngine.beginPayment(escrowed, 10_000L, 1_503L),
-                12_000L,
-                null,
-                1_504L,
-            )
+            val inventory = FakePreparedInventory(definition.itemKey, 8, events)
+            val payment = FakePayment(10_000L, ContractPaymentEvidence(true, 12_000L), events)
+            val coordinator = ContractSubmissionCoordinator(persistence, FakeInventory(inventory), payment, tickingClock())
 
-        val first =
-            ContractSubmissionRecoveryEngine.recoverPaid(
-                definition,
-                ResourceContractState.empty(definition),
-                paid,
-                2_000L,
-            )
-        first.commit.changed shouldBe true
-        first.commit.state.acceptedQuantity shouldBe 8L
-        first.journal.status shouldBe ContractSubmissionJournalStatus.CONTRACT_COMMITTED
+            coordinator.submit(definition, id, "player-1", 8) shouldBe ContractSubmissionOutcome.ManualReview(id)
+            val paid = persistence.journals.getValue(id)
+            val committed = persistence.state
+            paid.status shouldBe ContractSubmissionJournalStatus.PAID
+            committed.acceptedQuantity shouldBe 8L
+            committed.spentMinor shouldBe 2_000L
 
-        val replay = ContractSubmissionRecoveryEngine.recoverPaid(definition, first.commit.state, paid, 2_001L)
-        replay.commit.changed shouldBe false
-        replay.commit.state shouldBe first.commit.state
-        replay.journal.status shouldBe ContractSubmissionJournalStatus.CONTRACT_COMMITTED
+            val beforeRetry = events.toList()
+            coordinator.submit(definition, id, "player-1", 8) shouldBe ContractSubmissionOutcome.Unavailable(id)
+            events shouldBe beforeRetry
+            payment.deposits shouldBe listOf(2_000L)
+            inventory.restoreCalls shouldBe 0
+
+            val replay = ContractSubmissionRecoveryEngine.recoverPaid(definition, committed, paid, 2_000L)
+            replay.commit.changed shouldBe false
+            replay.commit.state shouldBe committed
+            replay.journal.status shouldBe ContractSubmissionJournalStatus.CONTRACT_COMMITTED
+
+            val beforeStateWrite = ResourceContractState.empty(definition)
+            val first = ContractSubmissionRecoveryEngine.recoverPaid(definition, beforeStateWrite, paid, 2_000L)
+            first.commit.changed shouldBe true
+            first.commit.state.acceptedQuantity shouldBe 8L
+            first.commit.state.spentMinor shouldBe 2_000L
+            first.journal.status shouldBe ContractSubmissionJournalStatus.CONTRACT_COMMITTED
+
+            val replayAfterRecovery = ContractSubmissionRecoveryEngine.recoverPaid(definition, first.commit.state, paid, 2_001L)
+            replayAfterRecovery.commit.changed shouldBe false
+            replayAfterRecovery.commit.state shouldBe first.commit.state
+            replayAfterRecovery.journal.status shouldBe ContractSubmissionJournalStatus.CONTRACT_COMMITTED
+        }
     }
 })
 
@@ -476,7 +474,8 @@ private class FakePayment(
     private val evidence: ContractPaymentEvidence,
     private val events: MutableList<String>,
 ) : ContractPaymentGateway {
-    var depositCalls = 0
+    val deposits = mutableListOf<Long>()
+    val depositCalls: Int get() = deposits.size
 
     override suspend fun balanceMinor(playerId: String): Long? {
         events += "payment:balance"
@@ -488,7 +487,7 @@ private class FakePayment(
         amountMinor: Long,
         reason: String,
     ): ContractPaymentEvidence {
-        depositCalls += 1
+        deposits += amountMinor
         events += "payment:deposit"
         return evidence
     }

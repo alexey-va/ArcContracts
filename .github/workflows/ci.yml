@@ -27,13 +27,14 @@ jobs:
           java-version: "25"
       - name: Verify arc-core consumer architecture
         uses: alexey-va/arc-core/.github/actions/verify-consumer@cd6968209a40ad80841b14cf434a234edc08922d
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@2613a0d44e2c3da0edb728d68b7e5e3794a5cf1f
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - name: Run unit tests
-        run: ./gradlew --no-daemon --build-cache test
+        run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon --build-cache test
       - name: Verify Docker daemon
         run: docker info
       - name: Run Redis integration tests
-        run: ./gradlew --no-daemon --build-cache integrationTest
+        run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon --build-cache integrationTest
       - name: Preserve unit and integration reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
