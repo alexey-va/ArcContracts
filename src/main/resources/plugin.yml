@@ -9,3 +9,7 @@ softdepend:
   - ItemsAdder
   - CustomFishing
   - RedisEconomy
+permissions:
+  arccontracts.admin:
+    description: Inspect contract availability and submission status
+    default: op

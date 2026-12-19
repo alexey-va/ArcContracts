@@ -27,7 +27,11 @@ class ContractMetricSnapshotPublisherTest : StringSpec({
 
         val initialScope = service.scopes.single()
         val contributors = service.activeGauge("arc_contract_contributors", mapOf("contract" to views.first().id))
+        val unconfirmed = points.count { it.value == 0.0 }
+        repeat(2) { publisher.publish { metricPoints(views) } }
+        initialScope.lookups shouldBe points.size + 2 * unconfirmed
         publisher.publish { metricPoints(views.mapIndexed { index, view -> if (index == 0) view.copy(contributors = 4) else view }) }
+        initialScope.lookups shouldBe points.size + 3 * unconfirmed
         service.scopes.single() shouldBe initialScope
         service.activeGauge("arc_contract_contributors", mapOf("contract" to views.first().id)) shouldBe contributors
         contributors.value() shouldBeExactly 4.0
@@ -52,6 +56,83 @@ class ContractMetricSnapshotPublisherTest : StringSpec({
         reload.activeContractPoints(remaining) shouldBe 348
         publisher.close()
         reload.activeGaugeCount() shouldBe 0
+    }
+
+    "tag order does not retire gauges but in-place tag changes and reload do" {
+        val publisher = ContractMetricSnapshotPublisher()
+        val service = RecordingMetricsService()
+        val tags = linkedMapOf("contract" to "sale", "status" to "open")
+        val first = MetricPoint("arc_contract_status", "Contract status", 1.0, tags)
+        val second = MetricPoint("arc_contracts_enabled", "Enabled", 1.0)
+        publisher.publish { error("No metrics provider") }
+        publisher.attach(service)
+        publisher.publish { listOf(first, second) }
+        val original = service.scopes.single()
+        publisher.publish { listOf(first.copy(tags = tags.toList().reversed().toMap()), second) }
+        original.lookups shouldBe 2
+        publisher.publish { listOf(second.copy(value = 0.0), first) }
+        service.scopes.single() shouldBe original
+        service.activeGauge(second.name, emptyMap()).value() shouldBeExactly 0.0
+        tags["status"] = "paused"
+        publisher.publish { listOf(second, first) }
+        original.closed shouldBe true
+        service.hasActiveGauge(first.name, tags) shouldBe true
+        service.activeGaugeCount() shouldBe 2
+        publisher.publish { emptyList() }
+        service.activeGaugeCount() shouldBe 0
+        publisher.publish {
+            publisher.attach(service)
+            listOf(first)
+        }
+        service.activeGaugeCount() shouldBe 0
+        publisher.publish { listOf(second) }
+        service.activeGaugeCount() shouldBe 1
+        publisher.close()
+        publisher.publish { error("Retired provider") }
+    }
+
+    "oversized replica snapshots leave admission to the provider and retire even when repeated" {
+        val publisher = ContractMetricSnapshotPublisher()
+        val service = RecordingMetricsService()
+        val points = (0..2048).map { MetricPoint("arc_contract_status", "Status", 1.0, mapOf("contract" to "sale_$it")) }
+        publisher.attach(service)
+        publisher.publish { points.take(1) }
+        val original = service.scopes.single()
+        publisher.publish { points }
+        original.closed shouldBe true
+        val first = service.scopes.last()
+        first.lookups shouldBe points.size
+        publisher.publish { points }
+        first.closed shouldBe true
+        val second = service.scopes.last()
+        second.lookups shouldBe points.size
+        publisher.publish { points.take(1) }
+        second.closed shouldBe true
+        service.activeGaugeCount() shouldBe 1
+        publisher.publish { points.take(1) }
+        service.scopes.last().lookups shouldBe 1
+        publisher.close()
+    }
+
+    "temporary provider exhaustion does not permanently lose a zero gauge" {
+        val publisher = ContractMetricSnapshotPublisher()
+        val service = RecordingMetricsService()
+        publisher.attach(service)
+        val scope = service.scopes.single()
+        val point = MetricPoint("arc_contracts_enabled", "Enabled", 0.0)
+        scope.exhausted = true
+        publisher.publish { listOf(point) }
+        publisher.publish { listOf(point.copy(value = 1.0)) }
+        service.activeGaugeCount() shouldBe 0
+        scope.exhausted = false
+        publisher.publish { listOf(point) }
+        service.activeGaugeCount() shouldBe 1
+        publisher.publish { listOf(point.copy(value = 1.0)) }
+        scope.lookups shouldBe 4
+        publisher.publish { listOf(point) }
+        scope.lookups shouldBe 4
+        service.activeGauge(point.name, emptyMap()).value() shouldBeExactly 0.0
+        publisher.close()
     }
 })
 
@@ -132,14 +213,22 @@ private class RecordingMetricsService : ArcMetricsService {
 
 private class RecordingMetricsScope : ArcMetricsScope {
     val gauges = linkedMapOf<RecordingMetricKey, RecordingGauge>()
+    var lookups = 0
+    var exhausted = false
     var closed = false
         private set
 
     override fun counter(name: String, description: String, tags: Map<String, String>): ArcMetricCounter =
         error("Contract metric snapshots publish gauges only")
 
-    override fun gauge(name: String, description: String, tags: Map<String, String>): ArcMetricGauge =
-        gauges.getOrPut(RecordingMetricKey(name, tags.toSortedMap())) { RecordingGauge() }
+    override fun gauge(name: String, description: String, tags: Map<String, String>): ArcMetricGauge {
+        lookups++
+        if (exhausted) return object : ArcMetricGauge {
+            override fun set(value: Double) = Unit
+            override fun value() = 0.0
+        }
+        return gauges.getOrPut(RecordingMetricKey(name, tags.toSortedMap())) { RecordingGauge() }
+    }
 
     override fun timer(name: String, description: String, tags: Map<String, String>): ArcMetricTimer =
         error("Contract metric snapshots publish gauges only")

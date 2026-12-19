@@ -11,6 +11,13 @@ ARC shades the API once. ArcContracts consumes it as `compileOnly`; add-ons shou
 
 ## Finding and submitting resources
 
+Online staff with `arccontracts.admin` and the local console can use
+`/arc contracts admin` to check board availability, submission mode and the
+number of submissions requiring review. Only the local console can use
+`/arc contracts debug` to inspect aggregate journal, admission and refresh
+state. A dash means that the value is unavailable. Neither command starts
+recovery or queries Redis.
+
 `/arc contracts hand` searches the current book for the main-hand item,
 including both species-specific and general raw fish orders. Browsing shows
 the buyer and personal unit price. It never grants access to a desk. At
@@ -52,8 +59,11 @@ configuration is 1202 handles: 64 resource views × 12, 16 stages × (2 cash +
 contracts × 2 money gauges, 29 season-journal gauges, 19 submission-journal
 gauges, 1 + 16 × 8 dungeon-observation gauges, 2 season-window gauges, and 15
 global policy/state/availability/budget gauges. The remaining 846 handles are
-fixed headroom. Snapshot calculation and publication serialize with reload;
-unchanged metric keys reuse their handles, while a changed key set closes and
+fixed headroom. Reload discards snapshots still being calculated by the retired
+scope. Unchanged metric keys reuse their handles, while a changed key set closes and
 reopens the scope so old status and removed-contract series are removed.
+If an observe replica temporarily combines catalogs beyond the scope budget,
+it submits the points in the same order without caching their keys. The next
+snapshot replaces that scope, including when the replica returns to normal.
 
 For composite development, set `arcCoreDir` to a local `arc-core` checkout. CI resolves the immutable `2.7.69` release.

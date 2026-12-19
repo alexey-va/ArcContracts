@@ -117,6 +117,8 @@ object ContractsManager {
     @Volatile private var readViews = emptyList<RuntimeResourceContractView>()
     @Volatile private var readSummary = emptyMap<String, Any?>()
     @Volatile private var readJournal = ContractSubmissionJournalSummary.unavailable()
+    @Volatile private var lastRefreshMillis: Long? = null
+    @Volatile private var journalAuditFailed = false
     private val journalAuditCache = ContractSubmissionJournalAudit.Cache()
     private val refreshPending = java.util.concurrent.atomic.AtomicBoolean()
 
@@ -368,6 +370,9 @@ object ContractsManager {
     @Synchronized
     fun shutdown() {
         accepting = false
+        readViews = emptyList()
+        lastRefreshMillis = null
+        journalAuditFailed = false
         var failure = discardedCleanupFailure.also { discardedCleanupFailure = null }
         fun record(error: Throwable) {
             val previous = failure
@@ -428,6 +433,26 @@ object ContractsManager {
 
     @JvmStatic
     fun isAvailable(): Boolean = ContractsRuntime.isAdmissionReady() && accepting && repo != null && journalRepo != null
+
+    /** Read previously published aggregates only. The worker owns repository access and audit validation. */
+    internal fun commandState(): ContractsCommandState {
+        val admission = ContractsRuntime.isAdmissionReady()
+        val ready = isAvailable()
+        val config = configRef.get()?.takeIf { admission }
+        val failed = journalAuditFailed
+        val journal = readJournal.takeIf { ready && !failed && it.available }
+        return ContractsCommandState(
+            version = ContractsRuntime.plugin.pluginMeta.version,
+            admission = admission, ready = ready, enabled = config?.enabled, mode = config?.mode,
+            leader = config?.let { isLeader() }, redis = ContractsRuntime.redis != null,
+            submissions = submissionsEnabled(), orders = if (ready) readViews.size else null,
+            inFlight = submissionsInFlight.size, refreshing = refreshPending.get(),
+            lastRefreshAgeSeconds = lastRefreshMillis?.let { (System.currentTimeMillis() - it).coerceAtLeast(0L) / 1_000 },
+            auditFailed = failed, manualReview = journal?.manualReviewCount, journalRecords = journal?.totalRecords,
+            paymentStarted = journal?.stateCounts?.get(ContractSubmissionJournalStatus.PAYMENT_STARTED.label),
+            capacityRemaining = journal?.capacityRemaining, oldestAttentionSeconds = journal?.oldestAttentionAgeSeconds,
+        )
+    }
 
     @JvmStatic
     fun mode(): ContractsMode = configRef.get()?.mode ?: ContractsMode.DISABLED
@@ -1042,12 +1067,49 @@ object ContractsManager {
                 )
             }.toList()
 
-    private data class RuntimeResourceContractView(
+    /** A detached read-model entry. Transactional callers always validate their own repository state. */
+    internal class CheckedOrder private constructor(
         val definition: ResourceContractDefinition,
-        val state: ResourceContractState,
+        private val record: ResourceContractRecord,
+    ) {
+        val state get() = record.state
+
+        companion object {
+            fun forView(
+                definition: ResourceContractDefinition,
+                record: ResourceContractRecord,
+                previous: CheckedOrder?,
+                index: Int,
+            ): CheckedOrder {
+                // Replicated records can bypass the state constructor. Reject oversized histories
+                // before either comparing their entries with the prior snapshot or copying them.
+                val state = record.state
+                require(state.perPlayerQuantity.size <= ResourceContractState.MAX_TRACKED_PLAYERS) {
+                    "Contract player history exceeds ${ResourceContractState.MAX_TRACKED_PLAYERS} entries"
+                }
+                require(state.recentReceipts.size <= ResourceContractState.MAX_RECENT_RECEIPTS) {
+                    "Contract receipt history exceeds ${ResourceContractState.MAX_RECENT_RECEIPTS} entries"
+                }
+                // A replica may temporarily see orders from more than one catalog. Bound detached copies.
+                if (index >= ContractsConfig.MAX_CONFIGURED_ORDERS) return CheckedOrder(definition, record.validatedAgainst(definition))
+                if (previous?.definition == definition && record == previous.record) return previous
+                val detached = record.copy(state = state.copy(
+                    perPlayerQuantity = java.util.Map.copyOf(state.perPlayerQuantity),
+                    recentReceipts = java.util.Map.copyOf(state.recentReceipts),
+                ))
+                return CheckedOrder(definition, detached.validatedAgainst(definition))
+            }
+        }
+    }
+
+    private data class RuntimeResourceContractView(
+        val checked: CheckedOrder,
         val reservations: List<ContractQuotaReservation>,
         val view: ResourceContractView,
-    )
+    ) {
+        val definition get() = checked.definition
+        val state get() = checked.state
+    }
 
     private fun currentRuntimeViews(now: Long): List<RuntimeResourceContractView> = readViews.map { runtime ->
         if (now < runtime.definition.windowEndsAt || runtime.view.status == ContractStatus.EXPIRED.label) runtime
@@ -1060,11 +1122,13 @@ object ContractsManager {
     ): List<RuntimeResourceContractView> {
         val config = configRef.get() ?: return emptyList()
         val currentRepo = repo
-        return currentDefinitions(config, now).map(::frozenDefinition).map { definition ->
+        val previous = readViews
+        return currentDefinitions(config, now).map(::frozenDefinition).mapIndexed { index, definition ->
             val record =
                 currentRepo?.getNow(ResourceContractRecord.stateId(definition.id, definition.windowStartsAt))
                     ?: ResourceContractRecord.empty(definition)
-            val state = record.validatedAgainst(definition).state
+            val checked = CheckedOrder.forView(definition, record, previous.getOrNull(index)?.checked, index)
+            val state = checked.state
             val reservations = activeReservations(journalsFor(record), state)
             val reservedQuantity = reservations.fold(0L) { total, reservation -> Math.addExact(total, reservation.quantity) }
             val reservedMinor = reservations.fold(0L) { total, reservation -> Math.addExact(total, reservation.payoutMinor) }
@@ -1103,7 +1167,7 @@ object ContractsManager {
                         definition.minSubmissionQuantity.toLong(), now,
                     ),
                 )
-            RuntimeResourceContractView(definition, state, reservations, view)
+            RuntimeResourceContractView(checked, reservations, view)
         }
     }
 
@@ -1396,6 +1460,7 @@ object ContractsManager {
             records?.let { journalAuditCache.summarize(it, now) } ?: ContractSubmissionJournalSummary.unavailable()
         } catch (failure: RuntimeException) {
             // A broken historical record blocks the network audit. Open boards still validate their own windows.
+            journalAuditFailed = true
             readViews = calculateRuntimeViews(now) { contract ->
                 records.orEmpty().filter {
                     it.contractId == contract.state.contractId && it.contractWindowStartsAt == contract.state.windowStartsAt
@@ -1408,6 +1473,8 @@ object ContractsManager {
         readViews = calculateRuntimeViews(now) { activeByState[it.stateId].orEmpty() }
         readJournal = journal
         readSummary = calculateSummary(records.orEmpty())
+        lastRefreshMillis = now
+        journalAuditFailed = false
         publishPreparedMetrics()
     }
 
@@ -2401,7 +2468,7 @@ object ContractsMetrics {
                         "arc_contract_status",
                         "Current bounded status of a configured contract window",
                         1.0,
-                        mapOf("contract" to view.id, "status" to view.status),
+                        java.util.Map.of("contract", view.id, "status", view.status),
                     ),
                 )
                 add(window(view, "start", view.windowStartsAt))
@@ -2417,7 +2484,7 @@ object ContractsMetrics {
             "arc_contract_quantity",
             "Configured, accepted and remaining item quantity by bounded contract",
             value.toDouble(),
-            mapOf("contract" to view.id, "component" to component),
+            java.util.Map.of("contract", view.id, "component", component),
         )
 
     private fun money(view: ResourceContractView, component: String, valueMinor: Long): MetricPoint =
@@ -2425,7 +2492,7 @@ object ContractsMetrics {
             "arc_contract_money_currency",
             "Configured, spent and remaining contract money by bounded contract",
             valueMinor / 100.0,
-            mapOf("contract" to view.id, "component" to component),
+            java.util.Map.of("contract", view.id, "component", component),
         )
 
     private fun window(view: ResourceContractView, boundary: String, value: Long): MetricPoint =
@@ -2433,6 +2500,6 @@ object ContractsMetrics {
             "arc_contract_window_timestamp_seconds",
             "Contract window boundary as a Unix timestamp",
             value / 1_000.0,
-            mapOf("contract" to view.id, "boundary" to boundary),
+            java.util.Map.of("contract", view.id, "boundary", boundary),
         )
 }

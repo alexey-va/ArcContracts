@@ -45,6 +45,105 @@ class ContractSubmissionJournalAuditCacheTest : StringSpec({
         return ContractSubmissionJournalEngine.prepare(definition, plan, payloads, 1_500L)
     }
 
+    "read validation is bounded and invalidated by a new policy or in-place map changes" {
+        val receipt = ContractSubmissionReceipt("receipt", "player", 2L, 500L, 1_500L)
+        val quantities = mutableMapOf("player" to 2L)
+        val receipts = mutableMapOf(receipt.submissionId to receipt)
+        val state = ResourceContractState.empty(definition).copy(
+            acceptedQuantity = 2L, spentMinor = 500L, perPlayerQuantity = quantities, recentReceipts = receipts,
+        )
+        val source = ResourceContractRecord(ResourceContractRecord.stateId(definition.id, definition.windowStartsAt), state)
+        val checked = ContractsManager.CheckedOrder.forView(definition, source, null, 0)
+        (ContractsManager.CheckedOrder.forView(definition, source, checked, 0) === checked) shouldBe true
+        val beyondLimit = ContractsManager.CheckedOrder.forView(definition, source, null, ContractsConfig.MAX_CONFIGURED_ORDERS)
+        (ContractsManager.CheckedOrder.forView(definition, source, beyondLimit, ContractsConfig.MAX_CONFIGURED_ORDERS) === beyondLimit) shouldBe false
+        shouldThrow<IllegalArgumentException> {
+            ContractsManager.CheckedOrder.forView(definition.copy(payoutMinorPerUnit = 100L), source, checked, 0)
+        }.message shouldBe "Contract state quantity and spend disagree"
+        quantities["player"] = 1L
+        checked.state.perPlayerQuantity["player"] shouldBe 2L
+        shouldThrow<IllegalArgumentException> {
+            ContractsManager.CheckedOrder.forView(definition, source, checked, 0)
+        }.message shouldBe "Player quantities do not equal accepted quantity"
+        quantities["player"] = 2L
+        receipts[receipt.submissionId] = receipt.copy(payoutMinor = 1L)
+        checked.state.recentReceipts[receipt.submissionId] shouldBe receipt
+        shouldThrow<IllegalArgumentException> {
+            ContractsManager.CheckedOrder.forView(definition, source, checked, 0)
+        }.message shouldBe "Contract receipt quantity and payout disagree"
+        receipts[receipt.submissionId] = receipt
+        (ContractsManager.CheckedOrder.forView(definition, source, checked, 0) === checked) shouldBe true
+    }
+
+    "oversized replicated histories fail before map comparison or copying" {
+        class History<T>(private val limit: Int) : AbstractMap<String, T>() {
+            var oversized = false
+            override val size get() = if (oversized) limit + 1 else 0
+            override val entries: Set<Map.Entry<String, T>>
+                get() = if (oversized) error("Oversized history was traversed") else emptySet()
+        }
+        val quantities = History<Long>(ResourceContractState.MAX_TRACKED_PLAYERS)
+        val receipts = History<ContractSubmissionReceipt>(ResourceContractState.MAX_RECENT_RECEIPTS)
+        val empty = ResourceContractRecord.empty(definition)
+        val source = empty.copy(state = empty.state.copy(perPlayerQuantity = quantities, recentReceipts = receipts))
+        val checked = ContractsManager.CheckedOrder.forView(definition, source, null, 0)
+        for ((history, name, maximum) in listOf(
+            Triple(quantities, "player", ResourceContractState.MAX_TRACKED_PLAYERS),
+            Triple(receipts, "receipt", ResourceContractState.MAX_RECENT_RECEIPTS),
+        )) {
+            history.oversized = true
+            for (previous in listOf(null, checked)) {
+                shouldThrow<IllegalArgumentException> {
+                    ContractsManager.CheckedOrder.forView(definition, source, previous, 0)
+                }.message shouldBe "Contract $name history exceeds $maximum entries"
+            }
+            history.oversized = false
+        }
+    }
+
+    "unchanged snapshots reuse validated receipts but same-revision replacements are checked again" {
+        val now = System.currentTimeMillis()
+        val order = definition.copy(windowStartsAt = now - 60_000L, windowEndsAt = now + 60_000L)
+        val receipt = ContractSubmissionReceipt("receipt", "player", 2L, 500L, now)
+        val state = ResourceContractState.empty(order).copy(
+            acceptedQuantity = 2L, spentMinor = 500L, perPlayerQuantity = mapOf("player" to 2L),
+            recentReceipts = mapOf(receipt.submissionId to receipt), revision = 1L,
+        )
+        val record = ResourceContractRecord(ResourceContractRecord.stateId(order.id, order.windowStartsAt), state, order)
+        withContractsManager(leaderServer = "spawn") { _, redis ->
+            val channel = "arc.contracts.v1.update"
+            val updates = slot<ChannelListener>()
+            every { redis.registerChannelUnique(channel, capture(updates)) } just Runs
+            every { anyConstructed<ContractSelectionRuntime>().start() } just Runs
+            every { redis.loadMap("arc.contracts.v1") } returns CompletableFuture.completedFuture(mapOf(record.id() to gson.toJson(record)))
+            ContractsManager.init()
+            mockkObject(ContractMarketPricing)
+            try {
+                repeat(3) { ContractsManager.refreshReadModels() }
+                verify(exactly = 2) { ContractMarketPricing.payoutAllowed(order, 2L, 500L, any()) }
+                verify(exactly = 3) { ContractMarketPricing.payoutMinor(order, 2L, 1L, any(), any()) }
+            } finally {
+                unmockkObject(ContractMarketPricing)
+            }
+            fun replicate(replacement: ResourceContractRecord) {
+                val message = mapOf("type" to "UPDATE", "id" to replacement.id(), "data" to gson.toJson(replacement))
+                updates.captured.consume(channel, gson.toJson(message), "spawn")
+            }
+            runBlocking {
+                replicate(record.copy(state = state.copy(recentReceipts = mapOf(receipt.submissionId to receipt.copy(payoutMinor = 1L)))))
+                eventually(5.seconds) {
+                    runCatching { ContractsManager.refreshReadModels() }.exceptionOrNull()?.message shouldBe
+                        "Contract receipt quantity and payout disagree"
+                }
+                replicate(record.copy(state = state.copy(status = ContractStatus.PAUSED)))
+                eventually(5.seconds) {
+                    ContractsManager.refreshReadModels()
+                    ContractsManager.currentViews().single().status shouldBe "paused"
+                }
+            }
+        }
+    }
+
     "replica read models reuse the audit and reserve only uncommitted submissions for the visible window" {
         val now = System.currentTimeMillis()
         val current = definition.copy(windowStartsAt = now - 60_000L, windowEndsAt = now + 60_000L)
@@ -103,11 +202,15 @@ class ContractSubmissionJournalAuditCacheTest : StringSpec({
             val oldTerminal = ContractSubmissionJournalEngine.cancelPrepared(records.last(), "cancelled", now)
             replicate(oldTerminal, corrupt = true)
             awaitViews(8L, digestMismatch)
+            ContractsManager.commandState().auditFailed shouldBe true
+            ContractsManager.commandState().journalRecords shouldBe null
             val next = journal(current, plan("next", current))
             replicate(next)
             awaitViews(16L, digestMismatch)
             replicate(oldTerminal)
             awaitViews(16L, null)
+            ContractsManager.commandState().auditFailed shouldBe false
+            ContractsManager.commandState().journalRecords shouldBe 5
             val currentTerminal = ContractSubmissionJournalEngine.cancelPrepared(next, "cancelled", now)
             replicate(currentTerminal, corrupt = true)
             awaitViews(16L, digestMismatch)

@@ -2,10 +2,13 @@ package ru.arc.contracts
 
 import net.kyori.adventure.text.Component
 import org.bukkit.command.CommandSender
+import org.bukkit.command.ConsoleCommandSender
+import org.bukkit.command.RemoteConsoleCommandSender
 import org.bukkit.entity.Player
 import org.bukkit.plugin.ServicesManager
 import ru.arc.contracts.api.ArcContractsDungeonLaunch
 import ru.arc.core.Tasks
+import ru.arc.observability.StructuredDebugLine
 import ru.arc.util.TextUtils
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -14,10 +17,23 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /** The domain portion of `/arc contracts`; root command metadata stays in ARC. */
-internal class ContractsCommands(private val services: ServicesManager) {
+internal class ContractsCommands(
+    private val services: ServicesManager,
+    private val snapshot: () -> ContractsCommandState = ContractsManager::commandState,
+) {
     fun execute(sender: CommandSender, args: Array<String>) {
         val action = args.firstOrNull()?.lowercase() ?: if (sender is Player) "open" else "status"
         when (action) {
+            "debug" -> {
+                if (!localConsole(sender)) return denied(sender)
+                if (args.size != 1) return sender.sendMessage(Component.text("/arc contracts debug"))
+                sender.sendMessage(Component.text(snapshot().debugLine()))
+            }
+            "admin" -> {
+                if (!canAdmin(sender)) return denied(sender)
+                if (args.size != 1) return sender.sendMessage(Component.text("/arc contracts admin"))
+                showAdmin(sender, snapshot())
+            }
             "status", "list" -> showBoard(sender)
             "open", "menu", "меню" -> openBoard(sender, args)
             "hand", "рука" -> openBoard(sender, args, byHand = true)
@@ -30,13 +46,42 @@ internal class ContractsCommands(private val services: ServicesManager) {
     }
 
     fun complete(sender: CommandSender, args: Array<String>): List<String> = when (args.size) {
-        1 -> (if (sender is Player) listOf("open", "hand", "status", "donate", "pass", "launch", "trophy") else listOf("status")).matching(args[0])
+        1 -> buildList {
+            add("status")
+            if (sender is Player) addAll(listOf("open", "hand", "donate", "pass", "launch", "trophy"))
+            if (canAdmin(sender)) add("admin")
+            if (localConsole(sender)) add("debug")
+        }.matching(args[0])
         2 -> if (sender !is Player) emptyList() else when (args[0].lowercase()) {
             "donate", "вклад" -> ContractsManager.seasonProjectStageIds().matching(args[1])
             "pass", "пропуск", "launch", "экспедиция" -> ContractsManager.seasonDungeonContractIds().matching(args[1])
             else -> emptyList()
         }
         else -> emptyList()
+    }
+
+    private fun localConsole(sender: CommandSender) = sender is ConsoleCommandSender && sender !is RemoteConsoleCommandSender
+
+    private fun canAdmin(sender: CommandSender) = localConsole(sender) ||
+        (sender is Player && sender.isOnline && sender.hasPermission("arccontracts.admin"))
+
+    private fun denied(sender: CommandSender) = sender.sendMessage(TextUtils.mm("<red>Недостаточно прав."))
+
+    private fun showAdmin(sender: CommandSender, state: ContractsCommandState) {
+        val status = when {
+            !state.admission -> "Приём приостановлен."
+            state.mode == ContractsMode.DISABLED || state.enabled == false -> "Контракты отключены."
+            !state.ready -> "Доска пока недоступна."
+            state.submissions -> "Сдача открыта."
+            state.mode == ContractsMode.OBSERVE -> "Режим наблюдения. Сдача закрыта."
+            else -> "Здесь доступен только просмотр."
+        }
+        sender.sendMessage(TextUtils.mm("<gold>Контракты <dark_gray>· <white>$status"))
+        if (!state.ready) return
+        sender.sendMessage(TextUtils.mm("<gray>Заказов на доске <white>${state.orders}"))
+        if (state.manualReview == null) sender.sendMessage(TextUtils.mm("<yellow>Журнал сдачи недоступен."))
+        else if (state.manualReview > 0) sender.sendMessage(TextUtils.mm("<yellow>Требуют проверки <white>${state.manualReview}"))
+        sender.sendMessage(TextUtils.mm("<aqua>/arc contracts status <gray>— заказы и сроки"))
     }
 
     private fun openBoard(sender: CommandSender, args: Array<String>, byHand: Boolean = false) {
@@ -272,4 +317,35 @@ internal class ContractsCommands(private val services: ServicesManager) {
             DateTimeFormatter.ofPattern("dd.MM HH:mm 'МСК'", java.util.Locale.forLanguageTag("ru-RU"))
                 .withZone(ZoneId.of("Europe/Moscow"))
     }
+}
+
+internal class ContractsCommandState(
+    val version: String,
+    val admission: Boolean,
+    val ready: Boolean,
+    val enabled: Boolean?,
+    val mode: ContractsMode?,
+    val leader: Boolean?,
+    val redis: Boolean,
+    val submissions: Boolean,
+    val orders: Int?,
+    val inFlight: Int,
+    val refreshing: Boolean,
+    val lastRefreshAgeSeconds: Long?,
+    val auditFailed: Boolean,
+    val manualReview: Int?,
+    val journalRecords: Int?,
+    val paymentStarted: Int?,
+    val capacityRemaining: Int?,
+    val oldestAttentionSeconds: Long?,
+) {
+    fun debugLine(): String = StructuredDebugLine("ARCCONTRACTS_DEBUG").line(
+        "version" to version, "ready" to ready, "admission" to admission, "enabled" to enabled,
+        "mode" to mode?.label, "leader" to leader, "redis" to redis, "submissions" to submissions,
+        "orders" to orders, "submissions_in_flight" to inFlight, "refreshing" to refreshing,
+        "last_refresh_age_s" to lastRefreshAgeSeconds, "journal_available" to (journalRecords != null),
+        "audit_failed" to auditFailed, "journal_records" to journalRecords, "payment_started" to paymentStarted,
+        "manual_review" to manualReview, "journal_capacity_left" to capacityRemaining,
+        "oldest_attention_s" to oldestAttentionSeconds,
+    )
 }

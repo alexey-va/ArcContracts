@@ -13,6 +13,7 @@ import ru.arc.core.BoundedAsyncExecutor
 import java.util.concurrent.CompletableFuture
 import ru.arc.paper.api.ArcMetricsScope
 import ru.arc.paper.api.ArcMetricsService
+import ru.arc.paper.api.ArcMetricGauge
 import ru.arc.paper.api.ArcTelemetryProvider
 import ru.arc.metrics.core.MetricPoint
 import ru.arc.paper.metrics.PaperArcMetrics
@@ -85,7 +86,7 @@ internal object ContractsRuntime {
     fun telemetry(): ArcTelemetryProvider? =
         plugin.server.servicesManager.load(ArcTelemetryProvider::class.java)
 
-    fun publishMetrics(snapshot: () -> Collection<MetricPoint>) = metricSnapshotPublisher.publish(snapshot)
+    fun publishMetrics(snapshot: () -> List<MetricPoint>) = metricSnapshotPublisher.publish(snapshot)
 
     fun recordDungeonStarted(playerId: UUID, world: String, runId: String, participants: Int, instanceWorld: String?) {
         telemetry()?.recordActivity(
@@ -160,7 +161,7 @@ internal object ContractsRuntime {
 }
 
 /**
- * Serializes snapshot calculation, scope replacement, reload and close. The
+ * Serializes gauge publication, scope replacement, reload and close. The
  * maximum configured snapshot is bounded at 1202; the 2048 budget and
  * its arithmetic are documented in README. Changed key sets close the
  * previous scope, removing stale status and deleted-contract series before
@@ -170,41 +171,67 @@ internal class ContractMetricSnapshotPublisher {
     private val lock = Any()
     private var service: ArcMetricsService? = null
     private var scope: ArcMetricsScope? = null
-    private var lastKeys: Set<MetricKey>? = null
+    private var gauges = emptyList<RegisteredGauge>()
+    private var uncachedScope = false
 
     fun attach(nextService: ArcMetricsService?) = synchronized(lock) {
-        scope?.close()
         service = nextService
-        scope = nextService?.open(OWNER_ID, MAX_METRICS)
-        lastKeys = null
+        replaceScope()
     }
 
-    fun publish(snapshot: () -> Collection<MetricPoint>) {
+    private fun replaceScope() {
+        scope?.close()
+        scope = service?.open(OWNER_ID, MAX_METRICS)
+        gauges = emptyList()
+        uncachedScope = false
+    }
+
+    fun publish(snapshot: () -> List<MetricPoint>) {
+        val source = synchronized(lock) { scope } ?: return
         val points = snapshot()
         synchronized(lock) {
-        val keys = points.mapTo(mutableSetOf()) { point ->
-            MetricKey(point.name, point.tags.toSortedMap().toList())
-        }
-        if (lastKeys != null && lastKeys != keys) {
-            scope?.close()
-            scope = service?.open(OWNER_ID, MAX_METRICS)
-        }
-        lastKeys = keys
-        val currentScope = scope ?: return@synchronized
-        points.forEach { point ->
-            currentScope.gauge(point.name, point.description, point.tags).set(point.value)
-        }
+            if (source !== scope) return // Reload retired this snapshot while it was being calculated.
+            // A replica can temporarily see several catalogs. Preserve provider admission order
+            // without retaining an unbounded set of keys. Retire that scope on the next snapshot.
+            if (uncachedScope || (points.size > MAX_METRICS && gauges.isNotEmpty())) replaceScope()
+            if (points.size > MAX_METRICS) {
+                uncachedScope = true
+                val current = scope ?: return
+                points.forEach { point ->
+                    current.gauge(point.name, point.description, java.util.Map.copyOf(point.tags)).set(point.value)
+                }
+                return
+            }
+            if (points.size != gauges.size || points.indices.any { !gauges[it].key.matches(points[it]) }) {
+                val keys = points.map { MetricKey(it.name, java.util.Map.copyOf(it.tags)) }
+                val previous = gauges.associateBy { it.key }
+                if (previous.isNotEmpty() && previous.keys != keys.toSet()) {
+                    replaceScope()
+                    gauges = keys.map(::RegisteredGauge)
+                } else gauges = keys.map { previous[it] ?: RegisteredGauge(it) }
+            }
+            val current = scope ?: return
+            points.forEachIndexed { index, point ->
+                val gauge = gauges[index]
+                val handle = gauge.confirmed ?: current.gauge(point.name, point.description, gauge.key.tags)
+                handle.set(point.value)
+                // Inert handles also read zero. Retry registration until acceptance is observable.
+                if (gauge.confirmed == null && point.value != 0.0 && handle.value() == point.value) {
+                    gauge.confirmed = handle
+                }
+            }
         }
     }
 
-    fun close() = synchronized(lock) {
-        scope?.close()
-        scope = null
-        service = null
-        lastKeys = null
+    fun close() = attach(null)
+
+    private class RegisteredGauge(val key: MetricKey) {
+        var confirmed: ArcMetricGauge? = null
     }
 
-    private data class MetricKey(val name: String, val tags: List<Pair<String, String>>)
+    private data class MetricKey(val name: String, val tags: Map<String, String>) {
+        fun matches(point: MetricPoint) = name == point.name && point.tags == tags
+    }
 
     private companion object {
         const val OWNER_ID = "arc-contracts"
