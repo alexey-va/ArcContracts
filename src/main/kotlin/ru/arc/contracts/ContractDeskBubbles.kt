@@ -28,11 +28,11 @@ internal data class DeskBubbleStatus(
     val outlines: Int = 0,
 )
 
-/** Use the home orientation from the Origin scenes, not an actor's temporary look-at target. */
+/** Face the ArcRanks quest arrival side. The actor can turn or face a workstation behind the counter. */
 internal fun deskFacing(npcId: Int, fallback: Float): Float = when (npcId) {
     350 -> 60.923325f // Forge reception
-    367, 439 -> -90f // Bank and restaurant counters open to the east
-    390 -> 0f // Guild counter opens to the south
+    367 -> -90f // Bank opens to the east
+    390, 439 -> 90f // Guild and restaurant guests approach from the west
     else -> fallback
 }
 

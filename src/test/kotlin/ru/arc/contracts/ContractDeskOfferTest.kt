@@ -199,12 +199,29 @@ class ContractDeskOfferTest {
     }
 
     @Test
+    fun `all four signs face the approach used by the Spawn contract quests`() {
+        // Player minus buyer X/Z from ArcRanks travel points and Origin scene homes.
+        // A look-at turn changes the actor, never the counter or the player's approach.
+        fun checkCounter(npc: Int, dx: Double, dz: Double) {
+            val angle = Math.toRadians(deskFacing(npc, 179f).toDouble())
+            val x = -kotlin.math.sin(angle)
+            val z = kotlin.math.cos(angle)
+            inFront(dx, dz, x, z) shouldBe true
+            inFront(-dx, -dz, x, z) shouldBe false
+        }
+        checkCounter(350, 68.5 - 70.8895, 63.5 - 62.2651)
+        checkCounter(367, -56.5 - (-58.5), 14.5 - 14.5)
+        checkCounter(390, 55.5 - 57.6046, 34.5 - 34.3921)
+        checkCounter(439, -55.5 - (-53.5), 57.5 - 57.5)
+    }
+
+    @Test
     fun `home angles survive head turns and the sign has no rear face`() {
         for (yaw in listOf(-170f, 90f, 35f)) {
             deskFacing(350, yaw) shouldBe 60.923325f
             deskFacing(367, yaw) shouldBe -90f
-            deskFacing(390, yaw) shouldBe 0f
-            deskFacing(439, yaw) shouldBe -90f
+            deskFacing(390, yaw) shouldBe 90f
+            deskFacing(439, yaw) shouldBe 90f
             deskFacing(999, yaw) shouldBe yaw
         }
         inFront(4.0, .0, 1.0, .0) shouldBe true
