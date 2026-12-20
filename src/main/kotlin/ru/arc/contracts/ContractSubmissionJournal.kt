@@ -3,6 +3,7 @@ package ru.arc.contracts
 import ru.arc.repository.Entity
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.HexFormat
 
 enum class ContractSubmissionJournalStatus(val label: String) {
     PREPARED("prepared"),
@@ -45,6 +46,12 @@ data class EscrowedItemPayload(
     }
 
     fun validated(): EscrowedItemPayload {
+        decodedBytes()
+        return this
+    }
+
+    /** Return a fresh copy only after validating the exact bytes that the caller receives. */
+    fun decodedBytes(): ByteArray {
         require(ResourceContractDefinition.normalizeItemKey(itemKey) == itemKey) {
             "Escrow item key must be normalized"
         }
@@ -58,12 +65,7 @@ data class EscrowedItemPayload(
         require(SHA256_PATTERN.matches(serializedSha256)) { "Invalid escrow item payload digest" }
         val bytes = decodeBounded(serializedBase64)
         require(sha256(bytes) == serializedSha256) { "Escrow item payload digest mismatch" }
-        return this
-    }
-
-    fun decodedBytes(): ByteArray {
-        validated()
-        return Base64.getDecoder().decode(serializedBase64)
+        return bytes
     }
 
     companion object {
@@ -104,9 +106,7 @@ data class EscrowedItemPayload(
         }
 
         private fun sha256(bytes: ByteArray): String =
-            MessageDigest.getInstance("SHA-256")
-                .digest(bytes)
-                .joinToString("") { "%02x".format(it) }
+            HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
     }
 }
 
@@ -187,10 +187,10 @@ data class ContractSubmissionJournalRecord(
         var totalQuantity = 0L
         var totalBytes = 0L
         itemPayloads.forEach { payload ->
-            payload.validated()
+            val size = payload.decodedBytes().size
             require(payload.itemKey == itemKey) { "Journal item payload identity mismatch" }
             totalQuantity = Math.addExact(totalQuantity, payload.quantity.toLong())
-            totalBytes = Math.addExact(totalBytes, payload.decodedBytes().size.toLong())
+            totalBytes = Math.addExact(totalBytes, size.toLong())
         }
         require(totalQuantity == acceptedQuantity) { "Journal item payload quantity mismatch" }
         require(totalBytes <= MAX_TOTAL_SERIALIZED_BYTES) { "Journal item payloads exceed the total size limit" }
@@ -682,14 +682,18 @@ object ContractSubmissionJournalEngine {
         record: ContractSubmissionJournalRecord,
         observedProviderBalanceAfterMinor: Long?,
         now: Long,
+        failureCode: String? = null,
     ): ContractSubmissionJournalRecord =
         manualReview(
             record,
             ContractSubmissionReviewReason.PROVIDER_EVIDENCE_CONFLICT,
-            "Provider result did not prove an unchanged balance or the exact planned payout",
+            failureCode?.takeIf(PROVIDER_CODE::matches)
+                ?: "Provider result did not prove an unchanged balance or the exact planned payout",
             now,
             providerBalanceAfterMinor = observedProviderBalanceAfterMinor,
         )
+
+    internal val PROVIDER_CODE = Regex("provider_[a-z0-9_]{1,55}")
 
     fun haltAmbiguousItemRemoval(record: ContractSubmissionJournalRecord, now: Long): ContractSubmissionJournalRecord =
         manualReview(

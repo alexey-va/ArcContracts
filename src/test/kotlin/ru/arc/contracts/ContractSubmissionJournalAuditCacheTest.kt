@@ -234,8 +234,9 @@ class ContractSubmissionJournalAuditCacheTest : StringSpec({
             first.oldestAttentionAgeSeconds shouldBe 2L
             later shouldBe first.copy(available = false, oldestAttentionAgeSeconds = 5L)
             verify(exactly = 1) { record.validated() }
+            // decodedBytes validates the same bytes it returns; no second digest pass is needed.
             verify(exactly = 1) { payload.decodedBytes() }
-            verify(exactly = 2) { payload.validated() }
+            verify(exactly = 0) { payload.validated() }
             verify(exactly = 1) { ContractMarketPricing.payoutMinor(any(), any(), any(), any(), any()) }
         } finally {
             unmockkObject(ContractMarketPricing)

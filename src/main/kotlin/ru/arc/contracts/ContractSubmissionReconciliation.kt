@@ -412,6 +412,9 @@ object ContractSubmissionRetentionPolicy {
     const val TARGET_NETWORK_RECORDS = 3_072
     const val MIN_RECENT_TERMINAL_RECORDS = 256
     const val TERMINAL_RETENTION_MILLIS = 30L * 24L * 60L * 60L * 1_000L
+    private val byUpdate = Comparator.comparingLong<ContractSubmissionJournalRecord> { it.updatedAt }
+    private val newestFirst = byUpdate.reversed().thenComparing { it.submissionId }
+    private val oldestFirst = byUpdate.thenComparing { it.submissionId }
 
     fun plan(
         records: List<ContractSubmissionJournalRecord>,
@@ -421,34 +424,43 @@ object ContractSubmissionRetentionPolicy {
         require(records.size <= ContractSubmissionJournalAudit.MAX_NETWORK_RECORDS) {
             "Contract submission journal exceeds its network record limit"
         }
-        val valid = records.map { it.validated() }
-        require(valid.map { it.submissionId }.toSet().size == valid.size) {
-            "Contract submission journal contains duplicate ids"
+        val seen = HashSet<String>(records.size)
+        val terminal = ArrayList<ContractSubmissionJournalRecord>(records.size)
+        for (record in records) {
+            record.validated()
+            require(seen.add(record.submissionId)) { "Contract submission journal contains duplicate ids" }
+            if (record.isTerminal()) terminal += record
         }
-        val terminal = valid.filter { it.isTerminal() }
+        val cutoff = now - TERMINAL_RETENTION_MILLIS
+        if (terminal.size <= MIN_RECENT_TERMINAL_RECORDS ||
+            (records.size <= TARGET_NETWORK_RECORDS && terminal.none { it.updatedAt <= cutoff })
+        ) {
+            return ContractSubmissionRetentionPlan(
+                emptyList(), records.size, records.size, terminal.size, records.size - terminal.size,
+            )
+        }
         val recentProtected =
-            terminal.sortedWith(compareByDescending<ContractSubmissionJournalRecord> { it.updatedAt }.thenBy { it.submissionId })
+            terminal.sortedWith(newestFirst)
                 .take(MIN_RECENT_TERMINAL_RECORDS)
                 .mapTo(mutableSetOf()) { it.submissionId }
         val candidates =
             terminal.asSequence()
                 .filterNot { it.submissionId in recentProtected }
-                .sortedWith(compareBy<ContractSubmissionJournalRecord> { it.updatedAt }.thenBy { it.submissionId })
+                .sortedWith(oldestFirst)
                 .toList()
-        val cutoff = now - TERMINAL_RETENTION_MILLIS
         val selected = LinkedHashSet<String>()
         candidates.filter { it.updatedAt <= cutoff }.forEach { selected += it.submissionId }
-        val requiredForTarget = (valid.size - selected.size - TARGET_NETWORK_RECORDS).coerceAtLeast(0)
+        val requiredForTarget = (records.size - selected.size - TARGET_NETWORK_RECORDS).coerceAtLeast(0)
         candidates.asSequence()
             .filterNot { it.submissionId in selected }
             .take(requiredForTarget)
             .forEach { selected += it.submissionId }
         return ContractSubmissionRetentionPlan(
             deleteSubmissionIds = selected.toList(),
-            totalBefore = valid.size,
-            totalAfter = valid.size - selected.size,
+            totalBefore = records.size,
+            totalAfter = records.size - selected.size,
             terminalBefore = terminal.size,
-            nonTerminalBefore = valid.size - terminal.size,
+            nonTerminalBefore = records.size - terminal.size,
         )
     }
 }

@@ -95,10 +95,10 @@ class RedisEconomyContractPaymentGateway(
         return ContractPaymentEvidence(
             providerAccepted = null,
             balanceAfterMinor = remoteAfter,
-            failureCode = if (response.transactionSuccess()) {
-                "provider_remote_confirmation_timeout"
-            } else {
-                "provider_rejection_balance_unconfirmed"
+            failureCode = when {
+                !response.transactionSuccess() -> "provider_rejection_balance_unconfirmed"
+                remoteAfter == null -> "provider_remote_confirmation_unavailable"
+                else -> "provider_remote_confirmation_timeout"
             },
         )
     }
@@ -109,9 +109,14 @@ class RedisEconomyContractPaymentGateway(
         expected: Long,
     ): Long? {
         var observed: Long? = null
+        var failedReads = 0
         val confirmed = withTimeoutOrNull(REMOTE_CONFIRMATION_TIMEOUT_MILLIS) {
             while (observed != expected) {
-                observed = remoteBalanceMinor(currency, playerId) ?: return@withTimeoutOrNull null
+                // The provider already accepted the deposit. Only repeat the balance read.
+                observed = remoteBalanceMinor(currency, playerId)
+                if (observed == null && ++failedReads >= MAX_FAILED_CONFIRMATION_READS) {
+                    return@withTimeoutOrNull null
+                }
                 if (observed != expected) delay(REMOTE_CONFIRMATION_DELAY_MILLIS)
             }
             observed
@@ -144,6 +149,7 @@ class RedisEconomyContractPaymentGateway(
 
         private const val REMOTE_CONFIRMATION_TIMEOUT_MILLIS = 5_000L
         private const val REMOTE_CONFIRMATION_DELAY_MILLIS = 50L
+        private const val MAX_FAILED_CONFIRMATION_READS = 3
     }
 }
 

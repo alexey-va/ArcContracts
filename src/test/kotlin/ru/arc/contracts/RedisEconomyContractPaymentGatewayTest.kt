@@ -84,6 +84,29 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
         }
     }
 
+    "a transient confirmation read after the second sale never repeats the deposit" {
+        runTest {
+            val playerId = UUID.randomUUID()
+            val currency = mockk<Currency>()
+            val api = api(currency)
+            every { currency.getBalance(playerId) } returns 249.92
+            every { currency.getAccountRedis(playerId) } returnsMany listOf(
+                remote(249.92),
+                CompletableFuture.failedFuture(IllegalStateException("temporary read failure")),
+                remote(249.92 + 249.62),
+            )
+            every { currency.depositPlayer(playerId, "StoneSeller", 249.62, "arc-contract:second") } returns
+                EconomyResponse(249.62, 499.54, EconomyResponse.ResponseType.SUCCESS, null)
+
+            sellerGateway(api, playerId).deposit(
+                playerId.toString(), 24_962L, "arc-contract:second",
+            ) shouldBe ContractPaymentEvidence(true, 49_954L)
+
+            verify(exactly = 1) { currency.depositPlayer(playerId, "StoneSeller", 249.62, "arc-contract:second") }
+            verify(exactly = 3) { currency.getAccountRedis(playerId) }
+        }
+    }
+
     "returns ambiguous after a successful call whose remote balance never confirms" {
         runTest {
             val playerId = UUID.randomUUID()
@@ -102,6 +125,7 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
 
             evidence.providerAccepted shouldBe null
             evidence.balanceAfterMinor shouldBe 10_000L
+            evidence.failureCode shouldBe "provider_remote_confirmation_timeout"
             verify(exactly = 1) { currency.depositPlayer(playerId, "StoneSeller", 20.0, "arc-contract:remote-timeout") }
         }
     }
@@ -203,7 +227,7 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
         }
     }
 
-    "an error after provider success remains ambiguous without another deposit" {
+    "persistent read failure after provider success is bounded and stays ambiguous" {
         runTest {
             val playerId = UUID.randomUUID()
             val currency = mockk<Currency>()
@@ -218,7 +242,8 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
 
             sellerGateway(api, playerId).deposit(
                 playerId.toString(), 2_000L, "arc-contract:confirmation-error",
-            ).providerAccepted shouldBe null
+            ) shouldBe ContractPaymentEvidence(null, null, "provider_remote_confirmation_unavailable")
+            verify(exactly = 4) { currency.getAccountRedis(playerId) }
             verify(exactly = 1) { currency.depositPlayer(playerId, "StoneSeller", 20.0, "arc-contract:confirmation-error") }
         }
     }

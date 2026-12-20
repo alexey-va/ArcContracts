@@ -16,7 +16,7 @@ import java.util.UUID
 
 class PaperSeasonTrophyItemsTest {
     @Test
-    fun `created trophy has exact identity and owner evidence`() = MockBukkitTestRuntime.open().use {
+    fun `created trophy has exact identity and owner evidence`(): Unit = MockBukkitTestRuntime.open().use {
         val owner = UUID.fromString("11111111-1111-1111-1111-111111111111")
 
         val trophy = PaperSeasonTrophyItems.create("arc:road_revival/mines_core", owner)
@@ -29,7 +29,7 @@ class PaperSeasonTrophyItemsTest {
     }
 
     @Test
-    fun `bound trophy cannot enter a container or a sell command`() = MockBukkitTestRuntime.open().use { paper ->
+    fun `bound trophy cannot enter a container or a sell command`(): Unit = MockBukkitTestRuntime.open().use { paper ->
         val player = paper.addPlayer("TrophyOwner")
         val trophy = PaperSeasonTrophyItems.create("arc:road_revival/mines_core", player.uniqueId)
         val listener = SeasonTrophyProtectionListener()
@@ -53,7 +53,7 @@ class PaperSeasonTrophyItemsTest {
     }
 
     @Test
-    fun `dungeon reward delivery writes and verifies one exact owner bound trophy`() =
+    fun `dungeon reward delivery writes and verifies one exact owner bound trophy`(): Unit =
         MockBukkitTestRuntime.open().use { paper -> runBlocking {
             val player = paper.addPlayer("DungeonWinner")
             val gateway = PaperSeasonDungeonTrophyDeliveryGateway { uuid -> player.takeIf { it.uniqueId == uuid } }
@@ -68,7 +68,7 @@ class PaperSeasonTrophyItemsTest {
         } }
 
     @Test
-    fun `dungeon reward delivery proves no mutation when its prepared slot changed`() =
+    fun `dungeon reward delivery proves no mutation when its prepared slot changed`(): Unit =
         MockBukkitTestRuntime.open().use { paper -> runBlocking {
             val player = paper.addPlayer("BusyDungeonWinner")
             val gateway = PaperSeasonDungeonTrophyDeliveryGateway { uuid -> player.takeIf { it.uniqueId == uuid } }

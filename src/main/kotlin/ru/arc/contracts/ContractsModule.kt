@@ -690,16 +690,17 @@ object ContractsManager {
         }
         val submissionId = "arc-${UUID.randomUUID()}"
         val result = CompletableFuture<ContractSubmissionOutcome>()
+        val currentJournal = journalRepo
         result.thenAccept { outcome ->
             if (outcome is ContractSubmissionOutcome.ManualReview || outcome is ContractSubmissionOutcome.Unavailable) {
+                val detail = submissionDebugLine(currentJournal != null, currentJournal?.getNow(submissionId))
                 ContractsRuntime.logWarning("Contract submission $submissionId needs verification: " +
-                    "player=$playerId contract=${quote.contractId} quantity=${quote.quantity} outcome=${outcome.javaClass.simpleName}")
+                    "player=$playerId contract=${quote.contractId} quantity=${quote.quantity} outcome=${outcome.javaClass.simpleName} $detail")
             }
         }
         val currentScope = submissionScope
         val coordinator = submissionCoordinator
         val currentMutex = submissionMutex
-        val currentJournal = journalRepo
         if (!submissionsEnabled() || currentScope == null || coordinator == null) {
             return result.apply { complete(ContractSubmissionOutcome.Unavailable(submissionId)) }
         }
@@ -1240,6 +1241,11 @@ object ContractsManager {
             "submissionJournal" to journalSummary(),
             "orders" to views,
         )
+    }
+
+    internal fun submissionDebug(submissionId: String): String {
+        val current = journalRepo
+        return submissionDebugLine(current != null, current?.getNow(submissionId))
     }
 
     @JvmStatic

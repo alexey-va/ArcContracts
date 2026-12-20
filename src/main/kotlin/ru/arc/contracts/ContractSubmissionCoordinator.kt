@@ -303,6 +303,7 @@ class ContractSubmissionCoordinator(
                 paymentStarted,
                 evidence.balanceAfterMinor,
                 clock(),
+                evidence.failureCode,
             )
         return if (persistJournal(review)) {
             ContractSubmissionOutcome.ManualReview(submissionId)

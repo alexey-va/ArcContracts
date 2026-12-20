@@ -15,8 +15,18 @@ Online staff with `arccontracts.admin` and the local console can use
 `/arc contracts admin` to check board availability, submission mode and the
 number of submissions requiring review. Only the local console can use
 `/arc contracts debug` to inspect aggregate journal, admission and refresh
-state. A dash means that the value is unavailable. Neither command starts
-recovery or queries Redis.
+state. A dash means that the value is unavailable. For a support number
+such as `arc-<uuid>`, run `arc contracts debug <support-number>` in the
+local console. This reads one cached submission. It reports the journal
+phase, review reason, planned payout in minor units and whether a balance
+change was confirmed. A missing cache entry or an unconfirmed payment
+leaves the actual outcome unknown. Never infer that a second payout is safe.
+Neither command starts recovery or queries Redis.
+
+After RedisEconomy accepts a deposit, the gateway confirms the expected
+balance remotely. An unavailable read can be retried twice within the same
+five-second deadline. Only the read is repeated. Persistent ambiguity keeps
+the reservation under review and records the provider status for diagnosis.
 
 Contract repositories use the server name of the host Redis connection as
 their local origin. Every server must have a unique name. Delayed local

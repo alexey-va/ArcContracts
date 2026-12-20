@@ -66,10 +66,10 @@ data class SeasonTrophyJournalRecord(
         var quantity = 0L
         var bytes = 0L
         itemPayloads.forEach { payload ->
-            payload.validated()
+            val size = payload.decodedBytes().size
             require(payload.itemKey == itemKey) { "Season trophy journal payload identity mismatch" }
             quantity = Math.addExact(quantity, payload.quantity.toLong())
-            bytes = Math.addExact(bytes, payload.decodedBytes().size.toLong())
+            bytes = Math.addExact(bytes, size.toLong())
         }
         require(quantity == acceptedQuantity.toLong()) { "Season trophy journal payload quantity mismatch" }
         require(bytes <= MAX_TOTAL_SERIALIZED_BYTES) { "Season trophy journal payloads exceed size limit" }

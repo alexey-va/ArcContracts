@@ -331,7 +331,7 @@ class ContractSubmissionCoordinatorTest : StringSpec({
             val payment =
                 FakePayment(
                     balance = 10_000L,
-                    evidence = ContractPaymentEvidence(null, 10_500L),
+                    evidence = ContractPaymentEvidence(null, 10_500L, "provider_remote_confirmation_timeout"),
                     events = events,
                 )
             val coordinator =
@@ -350,6 +350,7 @@ class ContractSubmissionCoordinatorTest : StringSpec({
             persistence.state shouldBe ResourceContractState.empty(definition)
             val review = persistence.journals.getValue("submission-3")
             review.status shouldBe ContractSubmissionJournalStatus.MANUAL_REVIEW
+            review.reviewEvidence shouldBe "provider_remote_confirmation_timeout"
             review.quotaReservation() shouldBe ContractQuotaReservation("submission-3", "player-1", 8L, 2_000L)
         }
     }

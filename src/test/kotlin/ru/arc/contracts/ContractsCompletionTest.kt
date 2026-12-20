@@ -38,7 +38,9 @@ class ContractsCompletionTest : StringSpec({
     }
 
     "only local console can request or discover diagnostics even with all permissions" {
-        val denied = ContractsCommands(mockk()) { error("Denied paths must not read state") }
+        val denied = ContractsCommands(mockk(), submission = { error("Denied paths must not read the journal") }) {
+            error("Denied paths must not read state")
+        }
         val ordinary = mockk<Player> { every { isOnline } returns true }
         val op = mockk<Player> { every { isOnline } returns true }
         for (sender in listOf(ordinary, op, mockk<RemoteConsoleCommandSender>(), mockk<BlockCommandSender>())) {
@@ -46,6 +48,7 @@ class ContractsCompletionTest : StringSpec({
             val messages = captureMessages(sender)
             denied.execute(sender, arrayOf("DeBuG"))
             denied.execute(sender, arrayOf("debug", "help"))
+            denied.execute(sender, arrayOf("debug", "arc-f7f4e3ec-6526-4217-b9fb-a621696604e9"))
             denied.execute(sender, arrayOf("AdMiN", "debug"))
             denied.execute(sender, arrayOf("help"))
             if (sender !== op) denied.execute(sender, arrayOf("admin"))
@@ -56,6 +59,28 @@ class ContractsCompletionTest : StringSpec({
             denied.complete(sender, arrayOf("admin", "")) shouldBe emptyList()
             denied.complete(sender, arrayOf("admin")) shouldBe if (sender === op) listOf("admin") else emptyList()
         }
+    }
+
+    "local console looks up one receipt by its support number without listing the journal" {
+        val console = mockk<ConsoleCommandSender>()
+        val messages = captureMessages(console)
+        val id = "arc-f7f4e3ec-6526-4217-b9fb-a621696604e9"
+        val reads = mutableListOf<String>()
+        val lookup = ContractsCommands(mockk(), submission = {
+            reads += it
+            submissionDebugLine(true, null)
+        }) { error("A single lookup must not read the board") }
+        for (invalid in listOf("help", "arc-", "arc-hello", "arc-\n", "arc-" + "0".repeat(93), id + "\n")) {
+            lookup.execute(console, arrayOf("debug", invalid))
+        }
+        lookup.execute(console, arrayOf("debug", id, "extra"))
+        reads shouldBe emptyList()
+        messages.clear()
+        lookup.execute(console, arrayOf("DeBuG", id))
+        reads shouldBe listOf(id)
+        messages.plain() shouldBe "ARCCONTRACTS_SUBMISSION lookup=not_cached"
+        lookup.complete(console, arrayOf("debug", "arc-")) shouldBe emptyList()
+        submissionDebugLine(false, null) shouldBe "ARCCONTRACTS_SUBMISSION lookup=unavailable"
     }
 
     "admin explains observation and console reads cached state including a suspended generation" {

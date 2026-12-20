@@ -19,6 +19,7 @@ import java.time.format.DateTimeFormatter
 /** The domain portion of `/arc contracts`; root command metadata stays in ARC. */
 internal class ContractsCommands(
     private val services: ServicesManager,
+    private val submission: (String) -> String = ContractsManager::submissionDebug,
     private val snapshot: () -> ContractsCommandState = ContractsManager::commandState,
 ) {
     fun execute(sender: CommandSender, args: Array<String>) {
@@ -26,8 +27,12 @@ internal class ContractsCommands(
         when (action) {
             "debug" -> {
                 if (!localConsole(sender)) return denied(sender)
-                if (args.size != 1) return sender.sendMessage(Component.text("/arc contracts debug"))
-                sender.sendMessage(Component.text(snapshot().debugLine()))
+                val line = when {
+                    args.size == 1 -> snapshot().debugLine()
+                    args.size == 2 && SUPPORT_NUMBER.matches(args[1]) -> submission(args[1])
+                    else -> "/arc contracts debug [arc-<uuid>]"
+                }
+                sender.sendMessage(Component.text(line))
             }
             "admin" -> {
                 if (!canAdmin(sender)) return denied(sender)
@@ -314,10 +319,36 @@ internal class ContractsCommands(
         filter { it.startsWith(prefix, ignoreCase = true) }.sorted()
 
     private companion object {
+        val SUPPORT_NUMBER = Regex("arc-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
         val TIME_FORMAT =
             DateTimeFormatter.ofPattern("dd.MM HH:mm 'МСК'", java.util.Locale.forLanguageTag("ru-RU"))
                 .withZone(ZoneId.of("Europe/Moscow"))
     }
+}
+
+/** A cache miss is not proof that the player was never paid. Never print items or raw provider data. */
+internal fun submissionDebugLine(available: Boolean, record: ContractSubmissionJournalRecord?): String {
+    val line = StructuredDebugLine("ARCCONTRACTS_SUBMISSION")
+    if (!available) return line.line("lookup" to "unavailable")
+    if (record == null) return line.line("lookup" to "not_cached")
+    val before = record.providerBalanceBeforeMinor
+    val after = record.providerBalanceAfterMinor
+    val balance = when {
+        record.paymentStartedAt == null -> "not_started"
+        before == null || after == null -> "unknown"
+        before == after -> "unchanged"
+        runCatching { Math.addExact(before, record.payoutMinor) }.getOrNull() == after -> "exact"
+        else -> "other"
+    }
+    return line.line(
+        "lookup" to "cached", "status" to record.status.label, "revision" to record.revision,
+        "from" to record.reviewFromStatus?.label, "reason" to record.reviewReason?.label,
+        "provider" to (record.paymentFailureCode ?: record.reviewEvidence)
+            ?.takeIf(ContractSubmissionJournalEngine.PROVIDER_CODE::matches),
+        "quantity" to record.acceptedQuantity, "payout_minor" to record.payoutMinor,
+        "balance_delta" to balance, "payment_confirmed" to (record.paidAt != null),
+        "commit_confirmed" to (record.contractCommittedAt != null), "refund_confirmed" to (record.refundedAt != null),
+    )
 }
 
 internal class ContractsCommandState(

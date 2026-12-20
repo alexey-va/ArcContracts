@@ -42,6 +42,41 @@ class ContractSubmissionJournalTest : StringSpec({
     fun prepared(id: String = "submission-1"): ContractSubmissionJournalRecord =
         ContractSubmissionJournalEngine.prepare(definition, plan(id), listOf(payload()), 1_500L)
 
+    "restores the original bytes and digest without retaining a caller's mutated array" {
+        val item = payload()
+        item.serializedSha256 shouldBe "770b5139881787d34e9b5b53bf158773122f593f1bbb6b1f40ef84a483aa724d"
+        item.decodedBytes().fill(0)
+        item.decodedBytes() shouldBe byteArrayOf(10, 0, 3, 1, 2, 3, 8)
+        val bytes = ByteArray(EscrowedItemPayload.MAX_SERIALIZED_BYTES) { it.toByte() }
+        EscrowedItemPayload.capture(definition.itemKey, 1, bytes).decodedBytes() shouldBe bytes
+    }
+
+    "receipt diagnostics expose the phase without private balances, payloads or untrusted provider text" {
+        val removal = ContractSubmissionJournalEngine.beginItemRemoval(prepared(), 1_501L)
+        val escrow = ContractSubmissionJournalEngine.confirmItemsEscrowed(removal, 1_502L)
+        val started = ContractSubmissionJournalEngine.beginPayment(escrow, 10_000L, 1_503L)
+        val review = ContractSubmissionJournalEngine.haltAmbiguousPayment(
+            started, null, 1_504L, "provider_remote_confirmation_unavailable",
+        )
+        val detail = submissionDebugLine(true, review)
+        for (field in listOf(
+            "status=manual_review", "from=payment_started", "reason=provider_evidence_conflict",
+            "provider=provider_remote_confirmation_unavailable", "balance_delta=unknown", "payment_confirmed=false",
+        )) detail.contains(field) shouldBe true
+        val untrusted = ContractSubmissionJournalEngine.haltAmbiguousPayment(
+            started, 9_000L, 1_504L, "provider_error\nprivate text",
+        )
+        val changed = submissionDebugLine(true, untrusted)
+        changed.contains("balance_delta=other") shouldBe true
+        val paid = ContractSubmissionJournalEngine.confirmPaid(started, 12_000L, "provider-tx-1", 1_504L)
+        val confirmed = submissionDebugLine(true, ContractSubmissionJournalEngine.confirmContractCommitted(paid, 1_505L))
+        confirmed.contains("balance_delta=exact") shouldBe true
+        confirmed.contains("commit_confirmed=true") shouldBe true
+        for (hidden in listOf("private text", "player-1", "provider-tx-1", "10000", "9000", "12000", payload().serializedBase64)) {
+            (detail + changed + confirmed).contains(hidden) shouldBe false
+        }
+    }
+
     "persists every intent before completing a successful payout" {
         val prepared = prepared()
         prepared.status shouldBe ContractSubmissionJournalStatus.PREPARED
@@ -234,6 +269,13 @@ class ContractSubmissionJournalTest : StringSpec({
         val corruptPayload = gson.fromJson(payloadJson, EscrowedItemPayload::class.java)
         shouldThrow<IllegalArgumentException> { corruptPayload.validated() }
             .message shouldBe "Escrow item payload digest mismatch"
+        shouldThrow<IllegalArgumentException> { corruptPayload.decodedBytes() }
+            .message shouldBe "Escrow item payload digest mismatch"
+        val badJournal = gson.toJsonTree(prepared()).asJsonObject
+        badJournal.getAsJsonArray("itemPayloads").set(0, payloadJson)
+        shouldThrow<IllegalArgumentException> {
+            gson.fromJson(badJournal, ContractSubmissionJournalRecord::class.java).validated()
+        }.message shouldBe "Escrow item payload digest mismatch"
 
         val recordJson = gson.toJsonTree(prepared()).asJsonObject
         recordJson.addProperty("acceptedQuantity", 7L)

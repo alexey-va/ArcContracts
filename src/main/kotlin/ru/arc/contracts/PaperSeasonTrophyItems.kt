@@ -113,7 +113,7 @@ class PaperSeasonDungeonTrophyDeliveryGateway(
         onBukkitMain {
             val owner = runCatching { UUID.fromString(playerId) }.getOrNull() ?: return@onBukkitMain null
             val player = playerLookup(owner)?.takeIf { it.isOnline } ?: return@onBukkitMain null
-            val trophy = runCatching { PaperContractItemPayloadCodec.restore(payload.validated()) }.getOrNull()
+            val trophy = runCatching { PaperContractItemPayloadCodec.restore(payload) }.getOrNull()
                 ?: return@onBukkitMain null
             if (PaperSeasonTrophyItems.identity(trophy) != payload.itemKey || PaperSeasonTrophyItems.owner(trophy) != owner) {
                 return@onBukkitMain null

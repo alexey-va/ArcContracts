@@ -300,6 +300,29 @@ class ContractSubmissionReconciliationTest : StringSpec({
             createdAt + 1,
         )
 
+    "retention validates even a protected journal and observes the exact expiry boundary" {
+        val policy = ContractSubmissionRetentionPolicy
+        val terminal = (0..policy.MIN_RECENT_TERMINAL_RECORDS).map { cancelled("boundary-$it", 10_000L + it) }
+        val expires = terminal.first().updatedAt + policy.TERMINAL_RETENTION_MILLIS
+        val protected = terminal.dropLast(1) + removalReview()
+        policy.plan(protected, expires) shouldBe ContractSubmissionRetentionPlan(
+            emptyList(), protected.size, protected.size, terminal.size - 1, 1,
+        )
+        policy.plan(terminal.reversed(), expires - 1).deleteSubmissionIds shouldBe emptyList()
+        policy.plan(terminal.reversed(), expires).deleteSubmissionIds shouldBe listOf("boundary-0")
+        val tied = (0..policy.MIN_RECENT_TERMINAL_RECORDS + 1).map { cancelled("tie-${10_000 + it}", 10_000L) }
+        policy.plan(tied.reversed(), expires).deleteSubmissionIds shouldBe listOf("tie-10256", "tie-10257")
+        val first = terminal.first()
+        shouldThrow<IllegalArgumentException> { policy.plan(listOf(first, first), expires) }
+            .message shouldBe "Contract submission journal contains duplicate ids"
+        val gson = Gson()
+        val invalid = gson.toJsonTree(first).asJsonObject
+        invalid.addProperty("acceptedQuantity", 7L)
+        shouldThrow<IllegalArgumentException> {
+            policy.plan(listOf(gson.fromJson(invalid, ContractSubmissionJournalRecord::class.java)), expires)
+        }.message shouldBe "Journal item payload quantity mismatch"
+    }
+
     "retention deletes only old terminal records and always preserves recent evidence" {
         val now = ContractSubmissionRetentionPolicy.TERMINAL_RETENTION_MILLIS + 100_000L
         val terminal = (0 until 300).map { cancelled("terminal-${it.toString().padStart(4, '0')}", 10_000L + it) }
