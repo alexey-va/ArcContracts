@@ -181,6 +181,49 @@ class ContractSubmissionCoordinatorTest : StringSpec({
         }
     }
 
+    "a failed durable removal intent leaves the player inventory and payment untouched" {
+        runTest {
+            val id = "unconfirmed-removal-intent"
+            val events = mutableListOf<String>()
+            val persistence = FakePersistence(
+                definition, events,
+                failPersistJournalStatuses = setOf(ContractSubmissionJournalStatus.ITEM_REMOVAL_STARTED),
+            )
+            val inventory = FakePreparedInventory(definition.itemKey, 8, events)
+            val payment = FakePayment(10_000L, ContractPaymentEvidence(true, 12_000L), events)
+            val coordinator = ContractSubmissionCoordinator(persistence, FakeInventory(inventory), payment, tickingClock())
+
+            coordinator.submit(definition, id, "player-1", 8) shouldBe ContractSubmissionOutcome.Unavailable(id)
+            events.shouldContainExactly("journal:prepared")
+            persistence.journals.getValue(id).status shouldBe ContractSubmissionJournalStatus.PREPARED
+            persistence.state shouldBe ResourceContractState.empty(definition)
+        }
+    }
+
+    "a failed durable payment intent holds the removed items without calling the provider to pay" {
+        runTest {
+            val id = "unconfirmed-payment-intent"
+            val events = mutableListOf<String>()
+            val persistence = FakePersistence(
+                definition, events,
+                failPersistJournalStatuses = setOf(ContractSubmissionJournalStatus.PAYMENT_STARTED),
+            )
+            val inventory = FakePreparedInventory(definition.itemKey, 8, events)
+            val payment = FakePayment(10_000L, ContractPaymentEvidence(true, 12_000L), events)
+            val coordinator = ContractSubmissionCoordinator(persistence, FakeInventory(inventory), payment, tickingClock())
+
+            coordinator.submit(definition, id, "player-1", 8) shouldBe ContractSubmissionOutcome.ManualReview(id)
+            events.shouldContainExactly(
+                "journal:prepared", "journal:item_removal_started", "inventory:remove", "journal:items_escrowed", "payment:balance",
+            )
+            val journal = persistence.journals.getValue(id)
+            journal.status shouldBe ContractSubmissionJournalStatus.ITEMS_ESCROWED
+            journal.quotaReservation()?.quantity shouldBe 8L
+            journal.quotaReservation()?.payoutMinor shouldBe 2_000L
+            persistence.state shouldBe ResourceContractState.empty(definition)
+        }
+    }
+
     "refunds exact escrow after an explicit unchanged-balance provider failure" {
         runTest {
             val events = mutableListOf<String>()

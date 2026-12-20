@@ -27,7 +27,7 @@ jobs:
           java-version: "25"
       - name: Verify arc-core consumer architecture
         uses: alexey-va/arc-core/.github/actions/verify-consumer@cd6968209a40ad80841b14cf434a234edc08922d
-      - uses: alexey-va/arc-core/.github/actions/paper-tests@2613a0d44e2c3da0edb728d68b7e5e3794a5cf1f
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@23caee1ae832e64a171711da6befb4c108710fcc
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - name: Run unit tests
         run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon --build-cache test

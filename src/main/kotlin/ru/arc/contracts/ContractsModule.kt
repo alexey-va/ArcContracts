@@ -196,6 +196,7 @@ object ContractsManager {
                     storageKey = "arc.contracts.v1",
                     updateChannel = "arc.contracts.v1.update",
                     scope = newScope,
+                    localSyncOrigin = ContractsRuntime.serverName,
                 ) {
                     loadAllOnStart(true)
                     enableCleanup(false)
@@ -215,6 +216,7 @@ object ContractsManager {
                     storageKey = "arc.contract-submissions.v1",
                     updateChannel = "arc.contract-submissions.v1.update",
                     scope = newJournalScope,
+                    localSyncOrigin = ContractsRuntime.serverName,
                 ) {
                     loadAllOnStart(true)
                     enableCleanup(false)
@@ -1539,6 +1541,7 @@ object ContractsManager {
                     storageKey = "arc.season-runtime.v1",
                     updateChannel = "arc.season-runtime.v1.update",
                     scope = repositoryScope,
+                    localSyncOrigin = ContractsRuntime.serverName,
                 ) {
                     loadAllOnStart(true)
                     enableCleanup(false)
@@ -1557,6 +1560,7 @@ object ContractsManager {
                     storageKey = "arc.season-money-journal.v1",
                     updateChannel = "arc.season-money-journal.v1.update",
                     scope = repositoryScope,
+                    localSyncOrigin = ContractsRuntime.serverName,
                 ) {
                     loadAllOnStart(true)
                     enableCleanup(false)
@@ -1576,6 +1580,7 @@ object ContractsManager {
                     storageKey = "arc.season-trophy-journal.v1",
                     updateChannel = "arc.season-trophy-journal.v1.update",
                     scope = repositoryScope,
+                    localSyncOrigin = ContractsRuntime.serverName,
                 ) {
                     loadAllOnStart(true)
                     enableCleanup(false)
@@ -1601,6 +1606,7 @@ object ContractsManager {
                     storageKey = "arc.season-dungeon-reward-journal.v1",
                     updateChannel = "arc.season-dungeon-reward-journal.v1.update",
                     scope = repositoryScope,
+                    localSyncOrigin = ContractsRuntime.serverName,
                 ) {
                     loadAllOnStart(true)
                     enableCleanup(false)

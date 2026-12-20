@@ -30,6 +30,7 @@ class ContractSelectionRuntime(
         gson = gson,
         id = "contract-selection", storageKey = "arc.contract-selection.v1",
         updateChannel = "arc.contract-selection.v1.update", scope = scope,
+        localSyncOrigin = ContractsRuntime.serverName,
     ) { loadAllOnStart(true); enableCleanup(false); saveInterval(1.seconds) }
     } catch (failure: Throwable) { scope.cancel(); throw failure }
     private val publisher = ContractSelectionPublisher(object : ContractSelectionPersistence {
