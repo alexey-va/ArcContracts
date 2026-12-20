@@ -2,6 +2,7 @@ package ru.arc.contracts
 
 import io.papermc.paper.event.player.PlayerInventorySlotChangeEvent
 import io.papermc.paper.event.player.PlayerUntrackEntityEvent
+import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
@@ -26,13 +27,13 @@ internal class DeskViewer(val player: Player) {
     val handIcon get() = PaperContractItems.previewKey(held, hand)
     private var rank: ContractRankPolicy? = null
     fun policy() = rank ?: ContractRankPolicyResolver.resolve(player).also { rank = it }
-    private var wanted: MutableMap<Int, Player>? = null
+    private var wanted: MutableMap<Int, LivingEntity>? = null
 
-    fun mark(actor: Player) {
-        (wanted ?: mutableMapOf<Int, Player>().also { wanted = it })[actor.entityId] = actor
+    fun mark(actor: LivingEntity) {
+        (wanted ?: mutableMapOf<Int, LivingEntity>().also { wanted = it })[actor.entityId] = actor
     }
 
-    fun targets(): Map<Int, Player> = wanted ?: emptyMap()
+    fun targets(): Map<Int, LivingEntity> = wanted ?: emptyMap()
 }
 
 internal fun matchingDesk(offers: List<ContractDeskOffer>, viewer: DeskViewer): Boolean =
@@ -48,7 +49,7 @@ internal class ContractDeskHighlights(
     private val plugin: Plugin,
     private val refresh: (Set<UUID>) -> Unit,
 ) : Listener {
-    private val selected = mutableMapOf<UUID, Map<Int, Player>>()
+    private val selected = mutableMapOf<UUID, Map<Int, LivingEntity>>()
     private var glow: PaperViewerEntityGlow? = null
     private var pending = mutableSetOf<UUID>()
     private var scheduled: ScheduledTask? = null
@@ -63,7 +64,7 @@ internal class ContractDeskHighlights(
         viewers.values.forEach { apply(it.player, it.targets()) }
     }
 
-    fun apply(viewer: Player, wanted: Map<Int, Player>) {
+    fun apply(viewer: Player, wanted: Map<Int, LivingEntity>) {
         val id = viewer.uniqueId
         val current = selected[id].orEmpty()
         if (current.isEmpty() && wanted.isEmpty()) return

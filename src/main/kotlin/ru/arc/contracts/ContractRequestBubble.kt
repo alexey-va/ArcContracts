@@ -8,9 +8,11 @@ import org.bukkit.Color
 import org.bukkit.Location
 import org.bukkit.entity.Display
 import org.bukkit.entity.ItemDisplay
+import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import org.bukkit.util.Transformation
+import org.bukkit.util.Vector
 import org.joml.Quaternionf
 import org.joml.Vector3f
 import ru.arc.paper.display.PacketDisplay
@@ -26,9 +28,10 @@ internal class ContractRequestBubble(
     private val displays: PaperPacketDisplays,
     anchor: Location,
     private val audience: PacketDisplayAudienceGroup,
-    private val carrier: Player,
+    private val carrier: LivingEntity,
 ) : AutoCloseable {
     private val origin = anchor.clone().apply { pitch = 0f }
+    private var passengerOrigin = Vector()
     private val parts = mutableSetOf<PacketDisplay>()
     private var headings = emptyMap<Title, Layer<PacketTextDisplay>>()
     private var items = emptyMap<String, Layer<PacketItemDisplay>>()
@@ -46,8 +49,13 @@ internal class ContractRequestBubble(
     /** Empty keys mean speech only. Missing models suppress that entire page and are retried. */
     fun setPages(pages: Map<List<String>, Map<UUID, String>>, preview: (String) -> ItemStack?): Set<UUID> {
         if (closed) return emptySet()
-        if (pages == snapshot) return viewers
         try {
+            // Villagers use the native passenger point at full height. Core copies this offset.
+            if (carrier !is Player && carrier.height != passengerOrigin.y) {
+                passengerOrigin = Vector(0.0, carrier.height, 0.0)
+                parts.forEach { it.attachTo(carrier, passengerOrigin) }
+            }
+            if (pages == snapshot) return viewers
             val active = mutableSetOf<UUID>()
             val lines = linkedMapOf<Title, MutableSet<UUID>>()
             val speech = mutableMapOf<String, Title>()
@@ -195,7 +203,7 @@ internal class ContractRequestBubble(
         brightness = Display.Brightness(15, 15)
         viewRange = .5f
         transformation = transform
-        attachTo(carrier)
+        if (carrier is Player) attachTo(carrier) else attachTo(carrier, passengerOrigin)
     }
 
     private fun pose(x: Float, y: Float, z: Float, width: Float, height: Float, icon: Boolean = false) =

@@ -7,6 +7,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
+import net.citizensnpcs.api.npc.NPC
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.TextComponent
 import net.kyori.adventure.text.format.TextDecoration
@@ -14,9 +15,12 @@ import org.bukkit.Color
 import org.bukkit.Location
 import org.bukkit.entity.Display
 import org.bukkit.entity.ItemDisplay
+import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
+import org.bukkit.entity.Villager
 import org.bukkit.inventory.ItemStack
 import org.bukkit.util.Transformation
+import org.bukkit.util.Vector
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import ru.arc.paper.display.PacketDisplayAudienceGroup
@@ -35,6 +39,37 @@ class ContractRequestBubbleTest {
     private val coal = listOf("minecraft:coal")
     private val iron = listOf("minecraft:raw_iron")
     private val speech = emptyList<String>()
+
+    @Test
+    fun `Mateo and player NPCs qualify and all villager layers ride at the current height`() {
+        with(Stage()) {
+            val npc = mockk<NPC> { every { isSpawned } returns true }
+            val mateo = mockk<Villager>()
+            for (actor in listOf<LivingEntity>(carrier, mateo)) {
+                every { npc.entity } returns actor
+                every { actor.isValid } returns true
+                every { actor.isInvisible } returns false
+                every { actor.world.name } returns ContractOriginGate.ORIGIN_WORLD
+                deskActor(npc) shouldBe actor
+            }
+            every { mateo.height } returns 1.95
+            val request = ContractRequestBubble(renderer, anchor, audience, checkNotNull(deskActor(npc)))
+            val page = mapOf(coal to mapOf(alex to "Куплю"))
+            request.setPages(page) { sample } shouldBe setOf(alex)
+            every { mateo.height } returns 1.5
+            request.setPages(page) { error("same model") }
+            (labels + icons).size shouldBe 6
+            for (part in labels + icons) verify(exactly = 1) {
+                part.audienceGroup = audience
+                part.attachTo(mateo, Vector(0.0, 1.95, 0.0))
+                part.attachTo(mateo, Vector(0.0, 1.5, 0.0))
+            }
+            every { mateo.isInvisible } returns true
+            deskActor(npc) shouldBe null
+            every { npc.entity } returns mockk<LivingEntity>()
+            deskActor(npc) shouldBe null
+        }
+    }
 
     @Test
     fun `one fixed sheet rides the NPC and centres the verb and model together`() {

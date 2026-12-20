@@ -1,7 +1,10 @@
 package ru.arc.contracts
 
 import net.citizensnpcs.api.CitizensAPI
+import net.citizensnpcs.api.npc.NPC
+import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
+import org.bukkit.entity.Villager
 import org.bukkit.event.HandlerList
 import org.bukkit.plugin.Plugin
 import ru.arc.core.LifecycleTaskScope
@@ -27,6 +30,14 @@ internal data class DeskBubbleStatus(
     val viewers: Int = 0,
     val outlines: Int = 0,
 )
+
+internal fun deskActor(npc: NPC?): LivingEntity? {
+    if (npc?.isSpawned != true) return null
+    return (npc.entity as? LivingEntity)?.takeIf {
+        (it is Player || it is Villager) && it.isValid && !it.isInvisible &&
+            it.world.name == ContractOriginGate.ORIGIN_WORLD
+    }
+}
 
 /** Face the ArcRanks quest arrival side. The actor can turn or face a workstation behind the counter. */
 internal fun deskFacing(npcId: Int, fallback: Float): Float = when (npcId) {
@@ -100,13 +111,7 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
         else -> null
     }
 
-    private fun actor(id: Int): Player? {
-        val npc = CitizensAPI.getNPCRegistry().getById(id) ?: return null
-        if (!npc.isSpawned) return null
-        return (npc.entity as? Player)?.takeIf {
-            it.isValid && !it.isInvisible && it.world.name == ContractOriginGate.ORIGIN_WORLD
-        }
-    }
+    private fun actor(id: Int) = deskActor(CitizensAPI.getNPCRegistry().getById(id))
 
     private fun offers(group: String, now: Long) =
         ContractsManager.deskOffers(group, now).filter { PaperContractItems.available(it.itemKey) }
@@ -257,7 +262,7 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
 /** One fixed sheet per NPC. The display owner handles each viewer's text and matching icon. */
 internal class RequestDesk(
     private val displays: PaperPacketDisplays,
-    val carrier: Player,
+    val carrier: LivingEntity,
     val yaw: Float,
 ) : AutoCloseable {
     class Visit(val firstSweep: Long, val itemFirst: Boolean) {
