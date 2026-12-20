@@ -22,6 +22,20 @@ trap 'rm -f "$entries" "$descriptor"' EXIT
 jar tf "$jar_path" > "$entries"
 unzip -p "$jar_path" plugin.yml > "$descriptor"
 grep -Fxq 'name: ArcContracts' "$descriptor"
+version=$(sed -n 's/^pluginVersion=//p' gradle.properties)
+[[ -n "$version" && "$jar_path" == "build/libs/ArcContracts-$version.jar" ]] || {
+  printf 'Production JAR name does not match pluginVersion: %s\n' "$jar_path" >&2
+  exit 1
+}
+declared_version=$(sed -n 's/^version:[[:space:]]*//p' "$descriptor")
+[[ "$declared_version" == "$version" || "$declared_version" == "'$version'" || "$declared_version" == "\"$version\"" ]] || {
+  printf 'plugin.yml does not declare version %s\n' "$version" >&2
+  exit 1
+}
+grep -Fxq 'ru/arc/contracts/ArcContractsPlugin.class' "$entries" || {
+  printf 'Production JAR is missing ru/arc/contracts/ArcContractsPlugin.class\n' >&2
+  exit 1
+}
 grep -Fxq 'main: ru.arc.contracts.ArcContractsPlugin' "$descriptor"
 grep -Fxq '  - ARC' "$descriptor"
 grep -Fxq '  - ItemsAdder' "$descriptor"

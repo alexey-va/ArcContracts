@@ -86,15 +86,24 @@ reconciliation. An ID alone does not establish that items or money moved.
 
 Use JDK 25. Unit tests use the shared Paper test kit. Redis integration tests run against disposable services and require Docker. CI also builds separate Citizens test and crash-recovery fixture plugins; these fixtures are not part of the production JAR. `fixtureVersion` versions their immutable artifacts independently of `pluginVersion` and `contractsApiVersion`.
 
+For the Paper 26.3 classpath, set `PAPER_TEST_INIT` to
+`.github/actions/paper-tests/paper263.init.gradle` from the arc-core commit
+pinned in [CI](.github/workflows/ci.yml). CI also runs
+`./gradlew --init-script "$PAPER_TEST_INIT" integrationTest` on a disposable runner.
+
 ```bash
-./gradlew test
-./gradlew integrationTest
+./gradlew --init-script "$PAPER_TEST_INIT" test
 ./gradlew shadowJar contractTestFixtureJar contractCrashFixtureJar
 ./scripts/verify-shadow-jar.sh
 ./scripts/verify-contract-fixtures.sh
 ```
 
 CI runs the pinned `arc-core` consumer verifier, unit and integration tests, deterministic packaging, and JAR ownership checks. A green push to `main` publishes the runtime JAR/POM, both test-fixture JARs/POMs, and API JAR, sources JAR, POM, and Gradle module metadata to the RusCrafting Maven repository. The publisher checks all immutable coordinates before upload and verifies public readback. There is no GitHub Release step.
+
+If only the Maven upload or readback times out, rerun the failed `publish`
+job. For seven days it can reuse the exact archive from the successful
+verification job. The download checks its digest. An expired archive
+requires a new build.
 
 ## Metrics
 
