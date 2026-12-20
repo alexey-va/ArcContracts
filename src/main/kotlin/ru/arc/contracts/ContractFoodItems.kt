@@ -17,11 +17,13 @@ internal class ContractFoodProvider(
     private val present by lazy { runCatching { Class.forName(apiClass, false, javaClass.classLoader) }.isSuccess }
     private var warned = false
 
-    fun available() = Bukkit.getPluginManager().isPluginEnabled(plugin) && present && guarded(ready)
+    fun available() = Bukkit.getPluginManager().isPluginEnabled(plugin) && present && guarded(ready) == true
 
-    fun accepts(item: ItemStack, check: (ItemStack) -> Boolean) = available() && guarded { check(item) }
+    fun accepts(item: ItemStack, check: (ItemStack) -> Boolean) = read { check(item) } == true
 
-    private inline fun guarded(check: () -> Boolean): Boolean = try {
+    fun <T> read(lookup: () -> T): T? = if (available()) guarded(lookup) else null
+
+    private inline fun <T> guarded(check: () -> T): T? = try {
         check()
     } catch (failure: Throwable) {
         if (failure !is RuntimeException && failure !is LinkageError) throw failure
@@ -29,7 +31,7 @@ internal class ContractFoodProvider(
             warned = true
             Bukkit.getLogger().log(Level.WARNING, "[ArcContracts] Cannot verify $plugin food items", failure)
         }
-        false
+        null
     }
 }
 
@@ -37,6 +39,11 @@ internal object HarvestItems {
     // ItemsAdder 4.0.18 exposes this flag before the registry exists. The 3.x API marks it deprecated.
     @Suppress("DEPRECATION")
     fun ready() = ItemsAdder.areItemsLoaded()
+
+    fun preview(id: String = "customcrops:tomato"): ItemStack? =
+        if (id in ids) CustomStack.getInstance(id)?.itemStack?.asOne() else null
+
+    fun model(stack: ItemStack): String? = CustomStack.byItemStack(stack)?.namespacedID?.takeIf { it in ids }
 
     private val ids = buildSet {
         for (crop in listOf("blueberry", "cabbage", "cherry", "chinese_cabbage", "corn", "eggplant",
@@ -77,6 +84,21 @@ internal object CatchItems {
         "blue_jellyfish" to Species(50043, 2f..35f),
         "pink_jellyfish" to Species(50046, 3f..45f),
     )
+
+    /** A display model only. No fishing identity, generated size or reward data. */
+    fun preview(model: Int = species.getValue("tuna_fish").model): ItemStack? {
+        if (species.values.none { it.model == model }) return null
+        return ItemStack(org.bukkit.Material.COD).apply {
+            editMeta { meta ->
+                meta.setCustomModelDataComponent(meta.customModelDataComponent.apply {
+                    floats = listOf(model.toFloat())
+                })
+            }
+        }
+    }
+
+    fun model(stack: ItemStack): Int? =
+        stack.itemMeta.customModelDataComponent.floats.singleOrNull()?.toInt()
 
     fun accepts(stack: ItemStack): Boolean {
         val meta = stack.itemMeta

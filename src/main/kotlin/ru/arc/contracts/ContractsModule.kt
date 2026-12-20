@@ -452,6 +452,7 @@ object ContractsManager {
             auditFailed = failed, manualReview = journal?.manualReviewCount, journalRecords = journal?.totalRecords,
             paymentStarted = journal?.stateCounts?.get(ContractSubmissionJournalStatus.PAYMENT_STARTED.label),
             capacityRemaining = journal?.capacityRemaining, oldestAttentionSeconds = journal?.oldestAttentionAgeSeconds,
+            bubbles = (ContractsRuntime.plugin as? ArcContractsPlugin)?.deskBubbles?.status ?: DeskBubbleStatus("inactive"),
         )
     }
 
@@ -1031,23 +1032,33 @@ object ContractsManager {
         return currentRuntimeViews(now).map { it.view }
     }
 
+    internal fun deskOffers(group: String, now: Long, heldKey: String? = null): List<ContractDeskOffer> {
+        if (!submissionsEnabled() || journalAuditFailed || !readJournal.available || readJournal.capacityRemaining <= 0) {
+            return emptyList()
+        }
+        val weeklyBudget = (readSummary["remainingWeeklyBudgetMinor"] as? Number)?.toLong() ?: return emptyList()
+        return readViews.mapNotNull { order ->
+            if (order.definition.group != group) return@mapNotNull null
+            if (heldKey != null && !PaperContractItems.matchesKey(order.view.itemKey, heldKey)) return@mapNotNull null
+            if (!seasonResourceStageOpen(order.definition)) return@mapNotNull null
+            deskOffer(order.definition, order.state, order.view, order.reservedByPlayer, weeklyBudget, now)
+        }
+    }
+
     @JvmStatic
     fun currentPlayerViews(
         playerId: UUID,
         group: String? = null,
         now: Long = System.currentTimeMillis(),
         policy: ContractRankPolicy = ContractRankPolicy.IDENTITY,
-    ): List<ResourceContractPlayerView> =
-        currentRuntimeViews(now)
+    ): List<ResourceContractPlayerView> {
+        val playerKey = playerId.toString()
+        return currentRuntimeViews(now)
             .asSequence()
             .filter { group == null || it.definition.group == group }
             .map { runtime ->
-                val playerKey = playerId.toString()
                 val accepted = runtime.state.perPlayerQuantity[playerKey] ?: 0L
-                val reserved =
-                    runtime.reservations.asSequence()
-                        .filter { it.playerId == playerKey }
-                        .fold(0L) { total, reservation -> Math.addExact(total, reservation.quantity) }
+                val reserved = runtime.reservedByPlayer[playerKey] ?: 0L
                 val effectiveCap = policy.playerCap(runtime.definition.perPlayerQuantityCap)
                 ResourceContractPlayerView(
                     contract = runtime.view,
@@ -1068,6 +1079,7 @@ object ContractsManager {
                     pricingAt = now,
                 )
             }.toList()
+    }
 
     /** A detached read-model entry. Transactional callers always validate their own repository state. */
     internal class CheckedOrder private constructor(
@@ -1107,6 +1119,7 @@ object ContractsManager {
     private data class RuntimeResourceContractView(
         val checked: CheckedOrder,
         val reservations: List<ContractQuotaReservation>,
+        val reservedByPlayer: Map<String, Long>,
         val view: ResourceContractView,
     ) {
         val definition get() = checked.definition
@@ -1132,6 +1145,10 @@ object ContractsManager {
             val checked = CheckedOrder.forView(definition, record, previous.getOrNull(index)?.checked, index)
             val state = checked.state
             val reservations = activeReservations(journalsFor(record), state)
+            val reservedByPlayer = if (reservations.isEmpty()) emptyMap() else
+                reservations.groupingBy { it.playerId }.fold(0L) { total, reservation ->
+                    Math.addExact(total, reservation.quantity)
+                }
             val reservedQuantity = reservations.fold(0L) { total, reservation -> Math.addExact(total, reservation.quantity) }
             val reservedMinor = reservations.fold(0L) { total, reservation -> Math.addExact(total, reservation.payoutMinor) }
             val effectiveStatus =
@@ -1160,7 +1177,7 @@ object ContractsManager {
                     reservedQuantity = reservedQuantity,
                     remainingQuantity =
                         (definition.targetQuantity - state.acceptedQuantity - reservedQuantity).coerceAtLeast(0L),
-                    contributors = (state.perPlayerQuantity.keys + reservations.map { it.playerId }).size,
+                    contributors = state.perPlayerQuantity.size + reservedByPlayer.keys.count { it !in state.perPlayerQuantity },
                     group = definition.group,
                     basePayoutMinorPerUnit = definition.payoutMinorPerUnit,
                     minSubmissionQuantity = definition.minSubmissionQuantity,
@@ -1169,7 +1186,7 @@ object ContractsManager {
                         definition.minSubmissionQuantity.toLong(), now,
                     ),
                 )
-            RuntimeResourceContractView(checked, reservations, view)
+            RuntimeResourceContractView(checked, reservations, reservedByPlayer, view)
         }
     }
 

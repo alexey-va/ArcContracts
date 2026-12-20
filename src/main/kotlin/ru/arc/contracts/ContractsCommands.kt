@@ -340,6 +340,7 @@ internal class ContractsCommandState(
     val paymentStarted: Int?,
     val capacityRemaining: Int?,
     val oldestAttentionSeconds: Long?,
+    private val bubbles: DeskBubbleStatus = DeskBubbleStatus("inactive"),
 ) {
     fun debugLine(): String = StructuredDebugLine("ARCCONTRACTS_DEBUG").line(
         "version" to version, "ready" to ready, "admission" to admission, "enabled" to enabled,
@@ -349,5 +350,8 @@ internal class ContractsCommandState(
         "audit_failed" to auditFailed, "journal_records" to journalRecords, "payment_started" to paymentStarted,
         "manual_review" to manualReview, "journal_capacity_left" to capacityRemaining,
         "oldest_attention_s" to oldestAttentionSeconds,
+        "bubbles" to bubbles.state, "bubble_desks" to bubbles.desks, "bubble_groups" to bubbles.groups,
+        "bubble_icons" to bubbles.icons, "bubble_viewers" to bubbles.viewers,
+        "desk_outlines" to bubbles.outlines,
     )
 }

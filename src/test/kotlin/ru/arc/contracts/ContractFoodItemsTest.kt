@@ -85,6 +85,12 @@ class ContractFoodItemsTest {
                     }
                 }
                 PaperContractItems.keyOf(crop("customcrops:golden_tomato")) shouldBe produce
+                val held = requireNotNull(PaperContractItems.previewKey(blueberry, produce))
+                held shouldBe "customcrops:blueberry_golden_star"
+                PaperContractItems.preview(held) shouldBe crop(held)
+                PaperContractItems.preview("customcrops:watering_can_1") shouldBe null
+                PaperContractItems.preview(produce) shouldBe crop("customcrops:tomato")
+                blueberry.amount shouldBe 4
                 listOf("tomato_seeds", "tomato_stage_1", "tomato_stage_golden", "gigantic_tomato",
                     "blueberry_seeds", "cherry_seeds", "strawberry_seeds", "watering_can_1",
                     "cherry_stage_1", "cherry_star", "gigantic_cherry",
@@ -99,7 +105,12 @@ class ContractFoodItemsTest {
                 listOf(plain, tomato, blueberry, renamed, imitation).forEachIndexed(player.inventory::setItem)
                 PaperContractItems.countMatching(player, produce) shouldBe 7
                 PaperContractItems.countMatching(player, "minecraft:apple") shouldBe 7
+                every { CustomStack.getInstance(any()) } throws NoSuchMethodError("missing model API")
+                PaperContractItems.preview(held) shouldBe null
+                PaperContractItems.preview(produce) shouldBe null
                 every { CustomStack.byItemStack(any()) } throws NoSuchMethodError("incompatible API")
+                PaperContractItems.previewKey(blueberry, produce) shouldBe produce
+                PaperContractItems.preview("minecraft:coal") shouldBe ItemStack(Material.COAL)
                 PaperContractItems.keyOf(tomato) shouldBe null
                 PaperContractItems.keyOf(plain) shouldBe "minecraft:apple"
             }
@@ -177,7 +188,11 @@ class ContractFoodItemsTest {
                 for (value in listOf(40f, 92.5f, 180f)) {
                     every { manager.getFishSize(any()) } returns value
                     PaperContractItems.keyOf(tuna) shouldBe PaperContractItems.CUSTOM_CATCH
+                    PaperContractItems.previewKey(tuna, PaperContractItems.CUSTOM_CATCH) shouldBe "arc:custom_catch/50001"
                 }
+                PaperContractItems.preview("arc:custom_catch/123456") shouldBe null
+                PaperContractItems.preview("arc:custom_catch/bad") shouldBe null
+                PaperContractItems.preview("arc:custom_catch/50001")?.type shouldBe Material.COD
                 PaperContractItems.countMatching(player, PaperContractItems.CUSTOM_CATCH) shouldBe 1
                 PaperContractItems.countMatching(player, PaperContractItems.ANY_RAW_FISH) shouldBe 5
                 PaperContractItems.countMatching(player, "minecraft:cod") shouldBe 5

@@ -32,6 +32,7 @@ open class ArcContractsPlugin : JavaPlugin() {
     internal fun drained(): java.util.concurrent.CompletableFuture<Unit> = closeCompletion.copy()
     private var trophyProtection: Listener? = null
     private var npcAccess: Listener? = null
+    internal val deskBubbles = ContractDeskBubbles(this)
     private var serviceProvider: ArcContractsService? = null
     private var serviceRegistered = false
     private val hotload = PaperPluginHotload(this, ::stopRuntime)
@@ -92,6 +93,7 @@ open class ArcContractsPlugin : JavaPlugin() {
         preparing = true
         ContractsRuntime.suspendAdmission()
         ContractsManager.suspendAdmission()
+        deskBubbles.pause()
         NpcContractsGui.shutdown()
         val token = runtime.tasks.token()
         val host = try { requireHostConfiguration() } catch (failure: Throwable) { failPreparation(failure); return }
@@ -132,6 +134,7 @@ open class ArcContractsPlugin : JavaPlugin() {
                         NpcContractsGui.start(gui)
                         ContractsRuntime.readyAdmission()
                         ContractsManager.publishMetrics()
+                        deskBubbles.start(runtime.tasks)
                         preparing = false
                         runtime.ready("redis" to (redisClient != null), "contracts_available" to ContractsManager.isAvailable())
                     } catch (publishFailure: Throwable) { failPreparation(publishFailure) }
@@ -144,6 +147,7 @@ open class ArcContractsPlugin : JavaPlugin() {
 
     private fun failPreparation(failure: Throwable) {
         preparing = false
+        deskBubbles.pause()
         ContractsRuntime.suspendAdmission()
         ContractsManager.suspendAdmission()
         lifecycle?.health?.markDown()
@@ -196,6 +200,9 @@ open class ArcContractsPlugin : JavaPlugin() {
         serviceRegistered = false
         serviceProvider = null
         attempt { NpcContractsGui.shutdown() }
+        val displays = try { deskBubbles.closeAsync() } catch (problem: Throwable) {
+            CompletableFuture.failedFuture<Void>(problem)
+        }
         npcAccess = null
         trophyProtection = null
         attempt { ContractsMenus.close() }
@@ -214,8 +221,8 @@ open class ArcContractsPlugin : JavaPlugin() {
         attempt { ru.arc.logging.ArcLogging.close() }
         val native = failure?.let { CompletableFuture.failedFuture<Unit>(it) }
             ?: CompletableFuture.completedFuture(Unit)
-        closeCompletion = CompletableFuture.allOf(storage, native).thenApply { Unit }
-        return linkedMapOf("storage" to storage, "runtime" to native)
+        closeCompletion = CompletableFuture.allOf(storage, native, displays).thenApply { Unit }
+        return linkedMapOf("storage" to storage, "runtime" to native, "displays" to displays)
     }
 
 }

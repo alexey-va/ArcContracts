@@ -34,11 +34,12 @@ object ContractOriginGate {
     private val grants = ConcurrentHashMap<UUID, Grant>()
 
     internal fun groupForNpc(npcId: Int): String? = settings.get().npcRoutes[npcId]
+    internal fun routes(): Map<Int, String> = settings.get().npcRoutes
 
     fun configure(config: ContractsConfig) {
         settings.set(
             Settings(
-                npcRoutes = config.submissionNpcRoutes,
+                npcRoutes = java.util.Map.copyOf(config.submissionNpcRoutes),
                 radius = config.submissionNpcRadius,
                 ttlMillis = config.submissionNpcSessionTtl.toMillis(),
             ),

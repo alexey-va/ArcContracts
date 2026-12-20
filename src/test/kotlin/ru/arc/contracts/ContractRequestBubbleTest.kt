@@ -1,0 +1,347 @@
+package ru.arc.contracts
+
+import io.kotest.matchers.shouldBe
+import io.mockk.Called
+import io.mockk.clearMocks
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import io.mockk.verifyOrder
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.TextComponent
+import net.kyori.adventure.text.format.TextDecoration
+import org.bukkit.Color
+import org.bukkit.Location
+import org.bukkit.entity.Display
+import org.bukkit.entity.ItemDisplay
+import org.bukkit.entity.Player
+import org.bukkit.inventory.ItemStack
+import org.bukkit.util.Transformation
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import ru.arc.paper.display.PacketDisplayAudienceGroup
+import ru.arc.paper.display.PacketItemDisplay
+import ru.arc.paper.display.PacketTextDisplay
+import ru.arc.paper.display.PaperPacketDisplays
+import ru.arc.paper.menu.DialogTextLayout
+import java.util.UUID
+import kotlin.math.abs
+
+class ContractRequestBubbleTest {
+    private val alex = UUID(0, 1)
+    private val mira = UUID(0, 2)
+    private val ben = UUID(0, 3)
+    private val lee = UUID(0, 4)
+    private val coal = listOf("minecraft:coal")
+    private val iron = listOf("minecraft:raw_iron")
+    private val speech = emptyList<String>()
+
+    @Test
+    fun `one fixed sheet rides the NPC and centres the verb and model together`() {
+        with(Stage()) {
+            bubble.setPages(mapOf(coal to mapOf(alex to "Я покупаю"))) { sample } shouldBe setOf(alex)
+            text.map { (it as TextComponent).content() } shouldBe listOf(" ", " ", " ", "▼", "Я покупаю")
+            anchor.pitch shouldBe -22f
+            verify(exactly = 0) { carrier.location }
+            for (part in labels + icons) verify(exactly = 1) {
+                part.audienceGroup = audience
+                part.billboard = Display.Billboard.FIXED
+                part.attachTo(carrier)
+            }
+            val (cap, sides, middle, tail, title) = transforms
+            val icon = icons.single()
+            val width = checkNotNull(DialogTextLayout.naturalWidth(text.last()))
+            width shouldBe 62
+            (text.last() as TextComponent).hasDecoration(TextDecoration.BOLD) shouldBe true
+            val left = title.translation.x + title.scale.x / 80 - width * title.scale.x / 80
+            val centreY = title.translation.y + title.scale.y * 5.5f / 40
+            verify {
+                icon.itemDisplayTransform = ItemDisplay.ItemDisplayTransform.GUI
+                icon.transformation = match {
+                    abs(it.translation.x + it.scale.x / 2 + left) < .001f && abs(it.translation.y - centreY) < .001f &&
+                        it.scale.x in 0.82f..0.90f && it.scale.y == it.scale.x && it.translation.z > it.scale.z / 2 &&
+                        it.rightRotation.y == 1f
+                }
+            }
+            // Vanilla 26.3 gives a space a 5 × 10 px backdrop. The three overlapping planes form two steps.
+            (cap.scale.x < middle.scale.x && middle.scale.x < sides.scale.x) shouldBe true
+            (cap.translation.y < middle.translation.y && middle.translation.y < sides.translation.y) shouldBe true
+            (cap.translation.y + cap.scale.y / 4 > middle.translation.y + middle.scale.y / 4) shouldBe true
+            (sides.translation.y + sides.scale.y / 4 < middle.translation.y + middle.scale.y / 4) shouldBe true
+            (tail.translation.y + tail.scale.y * 9 / 40 > cap.translation.y) shouldBe true
+            (tail.translation.x + tail.scale.x / 80) shouldBe 0f
+            transforms.map { it.translation.z }.distinct().size shouldBe 5
+            labels.take(3).forEach { verify { it.backgroundColor = Color.fromARGB(255, 224, 242, 241) } }
+            labels.takeLast(2).forEach { verify { it.backgroundColor = Color.fromARGB(0) } }
+            bubble.close()
+            for (part in labels + icons) verify(exactly = 1) { part.remove() }
+            verify(exactly = 0) { audience.close() }
+        }
+    }
+
+    @Test
+    fun `two items can share one verb while the same item has two verbs and a bystander hears a private greeting`() {
+        with(Stage()) {
+            val pages = mapOf(
+                coal to mapOf(alex to "Куплю", mira to "Ищу"),
+                iron to mapOf(ben to "Куплю"),
+                speech to mapOf(lee to "Эй, Ли!"),
+            )
+            bubble.setPages(pages) { sample } shouldBe setOf(alex, mira, ben, lee)
+            bubble.icons shouldBe 2
+            labels.size shouldBe 7
+            val (buy, seek, greet) = labels.drop(4)
+            val (first, second) = icons
+            for (part in labels.drop(4) + icons) verify(exactly = 1) { part.isVisibleByDefault = false }
+            verifyOrder {
+                buy.isVisibleByDefault = false
+                buy.showTo(alex)
+                buy.showTo(ben)
+                seek.showTo(mira)
+                greet.showTo(lee)
+                first.isVisibleByDefault = false
+                first.showTo(alex)
+                first.showTo(mira)
+                second.showTo(ben)
+            }
+            verify(exactly = 1) { greet.showTo(any<UUID>()); seek.showTo(any<UUID>()); second.showTo(any<UUID>()) }
+            verify(exactly = 2) { buy.showTo(any<UUID>()); first.showTo(any<UUID>()) }
+            verify { greet.transformation = match { abs(it.translation.x + it.scale.x / 80) < .001f } }
+            for (part in labels + icons) clearMocks(part, answers = false)
+            bubble.setPages(pages.toList().reversed().toMap()) { error("unexpected preview") }
+            for (part in labels + icons) verify { part wasNot Called }
+        }
+    }
+
+    @Test
+    fun `a hand change updates only the item and switching to speech retains the sheet and title id`() {
+        with(Stage()) {
+            val other = mockk<ItemStack>()
+            fun page(keys: List<String>, line: String = "Куплю") = mapOf(keys to mapOf(alex to line))
+            bubble.setPages(page(coal)) { sample }
+            val icon = icons.single()
+            val title = labels.last()
+            for (part in labels + icons) clearMocks(part, answers = false)
+            bubble.setPages(page(iron)) { other }
+            verify(exactly = 1) { icon.itemStack = other }
+            for (part in labels) verify { part wasNot Called }
+            bubble.setPages(page(iron, "Ищу")) { error("same model") }
+            verify(exactly = 1) { title.text(match { (it as TextComponent).content() == "Ищу" }) }
+            bubble.setPages(page(speech, "Ищу")) { error("speech has no model") }
+            verify(exactly = 1) { icon.remove() }
+            verify(exactly = 1) { title.transformation = match { abs(it.translation.x + it.scale.x / 80) < .001f } }
+            bubble.icons shouldBe 0
+            labels.size shouldBe 5
+            icons.size shouldBe 1
+            for (part in labels.take(4)) verify { part wasNot Called }
+        }
+    }
+
+    @Test
+    fun `shared content survives audience changes but a new viewer never receives an old nickname`() {
+        with(Stage()) {
+            val line = "Есть дельце!"
+            val first = mutableMapOf(alex to "Эй, GrocerMC!", mira to line, ben to line)
+            val pages = { buyer: UUID -> mapOf(speech to first, coal to mapOf(buyer to "Куплю")) }
+            bubble.setPages(pages(lee)) { sample }
+            val (private, shared) = labels.drop(4)
+            val item = icons.single()
+            first.remove(ben)
+            first[lee] = line
+            bubble.setPages(pages(ben)) { error("same model") }
+            verifyOrder { shared.hideFrom(ben); shared.showTo(lee); item.hideFrom(lee); item.showTo(ben) }
+            verify(exactly = 1) { shared.showTo(mira); private.showTo(alex) }
+            val bob = UUID(0, 5)
+            first.remove(alex)
+            first[bob] = "Эй, Боб!"
+            bubble.setPages(pages(ben)) { error("same model") }
+            labels.size shouldBe 8
+            verify(exactly = 1) { private.remove() }
+            verify(exactly = 0) { private.showTo(bob); private.text(any()); shared.remove(); item.remove() }
+            verifyOrder { labels.last().isVisibleByDefault = false; labels.last().showTo(bob) }
+        }
+    }
+
+    @Test
+    fun `unavailable previews omit just those viewers retry and never turn a missing item into speech`() {
+        with(Stage()) {
+            val pages = mapOf(coal to mapOf(alex to "Куплю"), speech to mapOf(mira to "Есть дельце!"))
+            bubble.setPages(pages) { null } shouldBe setOf(mira)
+            bubble.icons shouldBe 0
+            labels.size shouldBe 5
+            verify(exactly = 0) { labels.last().showTo(alex) }
+            bubble.setPages(pages) { sample } shouldBe setOf(alex, mira)
+            bubble.icons shouldBe 1
+            labels.size shouldBe 6
+            val absent = mapOf(iron to mapOf(ben to "Ищу"))
+            bubble.setPages(absent) { null } shouldBe emptySet()
+            bubble.icons shouldBe 0
+            for (part in labels + icons) verify(exactly = 1) { part.remove() }
+            bubble.setPages(absent) { sample } shouldBe setOf(ben)
+            bubble.icons shouldBe 1
+        }
+    }
+
+    @Test
+    fun `narrow lowercase strokes stay open without changing the model or the sheet`() {
+        with(Stage()) {
+            val page = { phrase: String -> mapOf(coal to mapOf(alex to phrase)) }
+            bubble.setPages(page("Ищу")) { sample }
+            val heading = text.last() as TextComponent
+            heading.content() shouldBe "Ищу"
+            heading.hasDecoration(TextDecoration.BOLD) shouldBe false
+            val width = checkNotNull(DialogTextLayout.naturalWidth(heading))
+            val pose = transforms.last()
+            (abs(width * pose.scale.x - 70.4f) < .001f) shouldBe true
+            pose.scale.y shouldBe 2.7f
+            val icon = icons.single()
+            clearMocks(icon, *labels.take(4).toTypedArray(), answers = false)
+            for (phrase in listOf("Куплю", "Вижу", "Я покупаю", "Ищу")) {
+                bubble.setPages(page(phrase)) { error("same item") }
+            }
+            transforms.last().scale shouldBe pose.scale
+            transforms.last().translation shouldBe pose.translation
+            for (part in labels.take(4) + icon) verify { part wasNot Called }
+        }
+    }
+
+    @Test
+    fun `the ordinary font is limited to lines with thin counters in vanilla lowercase glyphs`() {
+        with(Stage()) {
+            val regular = listOf("Тебя на фарш?", "Ещё партия?", "Жду жару!", "Есть фарт?", "Выручишь?")
+            val bold = listOf("Жопу подковать?", "Щука есть?", "Эй, GrocerMC!", "Куплю")
+            val phrases = regular + bold
+            val viewers = phrases.mapIndexed { i, line -> UUID(0, i.toLong()) to line }.toMap()
+            bubble.setPages(mapOf(speech to viewers)) { error("speech has no model") }
+            text.drop(4).map { (it as TextComponent).content() } shouldBe phrases
+            text.drop(4).forEachIndexed { index, label ->
+                label.hasDecoration(TextDecoration.BOLD) shouldBe (phrases[index] in bold)
+                val width = checkNotNull(DialogTextLayout.naturalWidth(label))
+                val pose = transforms[4 + index]
+                (width * pose.scale.x <= 108.001f) shouldBe true
+                (abs(pose.translation.x + pose.scale.x / 80) < .001f) shouldBe true
+            }
+        }
+    }
+
+    @Test
+    fun `both width budgets enforce a single literal bold line`() {
+        with(Stage()) {
+            val edge = "Щ".repeat(12)
+            DialogTextLayout.naturalWidth(Component.text(edge).decorate(TextDecoration.BOLD)) shouldBe 120
+            fun offer(keys: List<String>, line: String) = bubble.setPages(mapOf(keys to mapOf(alex to line))) { sample }
+            offer(speech, edge)
+            val label = labels.last()
+            (text.last() as TextComponent).content() shouldBe edge
+            for (invalid in listOf(edge + "!", "Эй!\nПодходи!", "   ", "\uD83C\uDF4E")) {
+                offer(speech, invalid)
+                offer(speech, edge)
+            }
+            verify(exactly = 4) { label.text(match { (it as TextComponent).content() == "Подходи!" }) }
+            offer(coal, "Неси сюда")
+            offer(coal, "Щ".repeat(8))
+            verify { label.text(match { (it as TextComponent).content() == "Неси сюда" }) }
+            verify { label.text(match { (it as TextComponent).content() == "Куплю" }) }
+        }
+    }
+
+    @Test
+    fun `repeat visits retain stable handles while distinct departed viewers have bounded history`() {
+        with(Stage()) {
+            fun refresh(visitor: UUID) {
+                bubble.setPages(mapOf(coal to mapOf(alex to "Ищу", visitor to "Ищу"), speech to mapOf(mira to "Привет!"))) { sample }
+            }
+            repeat(80) { refresh(if (it % 2 == 0) ben else lee) }
+            icons.size shouldBe 1
+            labels.size shouldBe 6
+            for (n in 10L..48L) refresh(UUID(0, n))
+            icons.size shouldBe 2
+            labels.size shouldBe 7
+            val stable = labels[5]
+            verify(exactly = 1) { stable.showTo(mira) }
+            for (part in labels.take(4) + stable) verify(exactly = 0) { part.remove() }
+            for (part in listOf(labels[4], icons.first())) verify(exactly = 1) { part.remove() }
+        }
+    }
+
+    @Test
+    fun `failure rolls back even partially created handles and close does not close the borrowed group`() {
+        with(Stage()) {
+            val second = mockk<ItemStack>()
+            every { renderer.spawnItem(upright, second) } throws IllegalStateException("missing model")
+            assertThrows(IllegalStateException::class.java) {
+                bubble.setPages(mapOf(coal to mapOf(alex to "Куплю"), iron to mapOf(mira to "Ищу"))) {
+                    if (it == coal.single()) sample else second
+                }
+            }
+            labels.size shouldBe 6
+            icons.size shouldBe 1
+            bubble.icons shouldBe 0
+            bubble.close()
+            bubble.close()
+            for (part in labels + icons) verify(exactly = 1) { part.remove() }
+            verify(exactly = 0) { audience.close() }
+        }
+    }
+
+    @Test
+    fun `an empty snapshot withdraws all parts and a closed desk cannot reopen`() {
+        with(Stage()) {
+            val page = mapOf(coal to mapOf(alex to "Ищу"))
+            bubble.setPages(page) { sample }
+            bubble.setPages(emptyMap()) { error("no stock") } shouldBe emptySet()
+            bubble.icons shouldBe 0
+            for (part in labels + icons) verify(exactly = 1) { part.remove() }
+            bubble.setPages(page) { sample }
+            bubble.close()
+            bubble.setPages(page) { error("closed") } shouldBe emptySet()
+            labels.size shouldBe 10
+            for (part in labels + icons) verify(exactly = 1) { part.remove() }
+        }
+    }
+
+    @Test
+    fun `conflicting views and multi-item lines fail closed`() {
+        with(Stage()) {
+            val line = mapOf(alex to "Куплю")
+            bubble.setPages(mapOf(coal to line)) { sample }
+            assertThrows(IllegalArgumentException::class.java) {
+                bubble.setPages(mapOf(coal to line, iron to line)) { sample }
+            }
+            for (part in labels + icons) verify(exactly = 1) { part.remove() }
+            assertThrows(IllegalArgumentException::class.java) {
+                bubble.setPages(mapOf((coal + iron) to line)) { sample }
+            }
+        }
+    }
+
+    private class Stage {
+        val renderer = mockk<PaperPacketDisplays>()
+        val anchor = Location(null, 10.0, 72.0, 15.0, 60.923325f, -22f)
+        val upright = anchor.clone().apply { pitch = 0f }
+        val audience = mockk<PacketDisplayAudienceGroup>()
+        val carrier = mockk<Player>()
+        val sample = mockk<ItemStack>()
+        val text = mutableListOf<Component>()
+        val labels = mutableListOf<PacketTextDisplay>()
+        val transforms = mutableListOf<Transformation>()
+        val icons = mutableListOf<PacketItemDisplay>()
+        val bubble = ContractRequestBubble(renderer, anchor, audience, carrier)
+
+        init {
+            every { renderer.spawnText(upright, capture(text)) } answers {
+                mockk<PacketTextDisplay>(relaxUnitFun = true).also { display ->
+                    labels.add(display)
+                    every { display.transformation = capture(transforms) } returns Unit
+                }
+            }
+            every { renderer.spawnItem(upright, any()) } answers {
+                val model = secondArg<ItemStack>()
+                mockk<PacketItemDisplay>(relaxUnitFun = true).also { display ->
+                    icons.add(display)
+                    every { display.itemStack } returns model
+                }
+            }
+        }
+    }
+}

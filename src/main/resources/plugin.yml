@@ -5,6 +5,7 @@ api-version: '1.21'
 depend:
   - ARC
 softdepend:
+  - packetevents
   - Citizens
   - ItemsAdder
   - CustomFishing

@@ -37,6 +37,29 @@ the buyer and personal unit price. It never grants access to a desk. At
 Mateo (NPC 439), right-click for food procurement or sneak and right-click
 for an ArcOrigin waiter shift. Only the items placed in the desk are offered.
 
+On the enforcing Spawn leader, each visible Citizens buyer can show a large,
+fixed speech bubble facing the counter. Personal greetings alternate with
+requests for one item at a time. The item model completes the sentence.
+A matching main-hand item lights up the tracked buyer for that viewer only.
+Changing slots, swapping hands or replacing the selected stack schedules
+one check on the next tick. A single item can identify the buyer even when
+the minimum batch is larger. The outline neither reserves stock nor authorizes
+a submission. The normal click, quota, price and inventory checks still apply.
+
+The display uses the last validated local view. It excludes closed or
+unaffordable orders and applies pending reservations and personal limits.
+Speech changes every three seconds. Only the front of the counter within
+24 blocks can show it. A brief aside can omit the item while the outline
+stays on. The feature needs both Citizens and PacketEvents. An unavailable
+model cannot block other orders or affect the submission path.
+
+In the local console, `/arc contracts debug` reports `bubbles` and the last
+one-second pass. `bubble_desks` counts active signs, `bubble_groups` groups
+recipients by the item shown or no item, and `bubble_icons` counts distinct
+models per desk. `bubble_viewers` counts distinct eligible viewers before
+camera and obstruction culling. `desk_outlines` counts viewer and buyer pairs.
+None of these counters confirms that a client rendered the effect.
+
 Mateo's `arc:custom_harvest` accepts registered ItemsAdder produce at all
 three quality levels and golden tomatoes. `arc:custom_catch` accepts the
 16 configured CustomFishing catches with their registered name, model and size tag.
@@ -79,4 +102,5 @@ If an observe replica temporarily combines catalogs beyond the scope budget,
 it submits the points in the same order without caching their keys. The next
 snapshot replaces that scope, including when the replica returns to normal.
 
-For composite development, set `arcCoreDir` to a local `arc-core` checkout. CI resolves the immutable `2.7.69` release.
+For composite development, set `arcCoreDir` to a local `arc-core` checkout.
+CI resolves the immutable release pinned in `arc-core-consumer.toml`.

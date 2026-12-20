@@ -109,6 +109,11 @@ dependencies {
     testImplementation("io.kotest:kotest-runner-junit5:6.0.7")
     testImplementation("io.kotest:kotest-assertions-core:6.0.7")
     testImplementation("io.mockk:mockk:1.14.7")
+    // The Paper packet owner references the server-provided transport. MockK needs
+    // those types to instrument the final owner class, even without a connection.
+    testRuntimeOnly("com.github.retrooper:packetevents-spigot:2.12.1") {
+        exclude(group = "io.netty")
+    }
     testImplementation("net.citizensnpcs:citizens-main:2.0.42-SNAPSHOT") {
         exclude(group = "*", module = "*")
     }

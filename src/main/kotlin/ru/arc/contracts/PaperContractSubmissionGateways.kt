@@ -99,6 +99,24 @@ internal object PaperContractItems {
         else -> true
     }
 
+    /** A validated variant is a model identifier only. Never copy a player's metadata to a display. */
+    fun previewKey(stack: ItemStack, acceptedKey: String?): String? = when (acceptedKey) {
+        CUSTOM_HARVEST -> harvest.read { HarvestItems.model(stack) } ?: acceptedKey
+        CUSTOM_CATCH -> fishing.read { CatchItems.model(stack) }?.let { "$CUSTOM_CATCH/$it" } ?: acceptedKey
+        else -> acceptedKey
+    }
+
+    /** Used only by the packet display. Never create an item for a player's inventory here. */
+    fun preview(itemKey: String): ItemStack? = when {
+        itemKey.startsWith("customcrops:") -> harvest.read { HarvestItems.preview(itemKey) }
+        itemKey.startsWith("$CUSTOM_CATCH/") -> fishing.read {
+            itemKey.substringAfter('/').toIntOrNull()?.let { CatchItems.preview(it) }
+        }
+        itemKey == CUSTOM_HARVEST -> harvest.read { HarvestItems.preview() }
+        itemKey == CUSTOM_CATCH -> fishing.read { CatchItems.preview() }
+        else -> material(itemKey)?.let(::ItemStack)
+    }
+
     fun keyOf(stack: ItemStack): String? = when {
         stack.type.isAir || stack.amount <= 0 -> null
         stack.isSimilar(ItemStack(stack.type, stack.amount)) -> stack.type.key.toString()

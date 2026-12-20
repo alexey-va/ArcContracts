@@ -26,6 +26,11 @@ grep -Fxq 'main: ru.arc.contracts.ArcContractsPlugin' "$descriptor"
 grep -Fxq '  - ARC' "$descriptor"
 grep -Fxq '  - ItemsAdder' "$descriptor"
 grep -Fxq '  - CustomFishing' "$descriptor"
+grep -Fxq '  - packetevents' "$descriptor"
+if grep -Eq '^(com/github/retrooper/packetevents/|io/github/retrooper/packetevents/)' "$entries"; then
+  printf 'Production JAR embeds the packet transport.\n' >&2
+  exit 1
+fi
 grep -Fxq 'kotlin/collections/CollectionsKt.class' "$entries"
 if grep -Eq '^(dev/lone/itemsadder/|net/momirealms/customfishing/)' "$entries"; then
   printf 'Production JAR embeds an optional item provider.\n' >&2

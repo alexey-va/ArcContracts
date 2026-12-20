@@ -1,0 +1,220 @@
+package ru.arc.contracts
+
+import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Test
+
+class ContractDeskOfferTest {
+    private val order = ResourceContractDefinition(
+        "raw_iron", "Железо", "minecraft:raw_iron", ContractFunding.SERVER_ENVELOPE,
+        windowStartsAt = 1_000, windowEndsAt = 1_000 + ContractMarketPricing.WEEK_MILLIS,
+        payoutMinorPerUnit = 25L, budgetMinor = 25_000, targetQuantity = 1000, perPlayerQuantityCap = 10,
+        minSubmissionQuantity = 2, maxSubmissionQuantity = 8, group = "forge_orders",
+    )
+
+    private fun offer(
+        definition: ResourceContractDefinition = order,
+        state: ResourceContractState = ResourceContractState.empty(definition),
+        pending: List<ContractQuotaReservation> = emptyList(),
+        weekly: Long = Long.MAX_VALUE,
+        now: Long = 1_500,
+    ): ContractDeskOffer? {
+        val reserved = pending.sumOf { it.quantity }
+        val view = ResourceContractView(
+            definition.id, definition.displayName, definition.itemKey, definition.funding.label, state.status.label,
+            definition.windowStartsAt, definition.windowEndsAt, definition.payoutMinorPerUnit, definition.budgetMinor,
+            state.spentMinor, pending.sumOf { it.payoutMinor }, definition.targetQuantity,
+            state.acceptedQuantity, reserved, definition.targetQuantity - state.acceptedQuantity - reserved,
+            (state.perPlayerQuantity.keys + pending.map { it.playerId }).size, definition.group,
+        )
+        return deskOffer(definition, state, view,
+            pending.groupingBy { it.playerId }.fold(0L) { total, hold -> total + hold.quantity }, weekly, now)
+    }
+
+    @Test
+    fun `only open orders that can cover a minimum batch make an offer`() {
+        val raw = ResourceContractState.empty(order)
+        for (status in ContractStatus.entries.filterNot { it == ContractStatus.OPEN }) {
+            offer(state = raw.copy(status = status)) shouldBe null
+        }
+        offer(now = 999) shouldBe null
+        offer(now = order.windowEndsAt) shouldBe null
+        offer(weekly = 49) shouldBe null
+        offer(definition = order.copy(targetQuantity = 2),
+            pending = listOf(ContractQuotaReservation("pending", "other", 2L, 50L))) shouldBe null
+        offer(definition = order.copy(budgetMinor = 75),
+            pending = listOf(ContractQuotaReservation("pending", "other", 2L, 50L))) shouldBe null
+        val open = requireNotNull(offer(now = order.windowStartsAt))
+        open.itemKey shouldBe order.itemKey
+        open.accepts("viewer") { error("normal offers do not need a permission scan") } shouldBe true
+    }
+
+    @Test
+    fun `confirmed and reserved items only hide the capped player's icon`() {
+        val state = ResourceContractState.empty(order).copy(
+            acceptedQuantity = 6, spentMinor = 150, perPlayerQuantity = mapOf("alice" to 6L),
+        )
+        val pending = listOf(ContractQuotaReservation("one", "alice", 2, 50), ContractQuotaReservation("two", "alice", 2, 50))
+        val active = requireNotNull(offer(state = state, pending = pending))
+        active.accepts("alice") { ContractRankPolicy.IDENTITY } shouldBe false
+        active.accepts("bob") { error("unexpected permission scan") } shouldBe true
+        active.accepts("alice") { ContractRankPolicy.MAXIMUM } shouldBe true
+        val available = requireNotNull(offer(state = state, pending = pending.dropLast(1)))
+        available.accepts("alice") { error("base cap covers minimum") } shouldBe true
+    }
+
+    @Test
+    fun `minimum payout matches the authoritative plan for static and changing prices`() {
+        for (dynamic in listOf(false, true)) {
+            val definition = order.copy(dynamicPricing = dynamic)
+            val state = ResourceContractState.empty(definition)
+            for (policy in listOf(ContractRankPolicy.IDENTITY, ContractRankPolicy(15000, 11500), ContractRankPolicy.MAXIMUM)) {
+                for (now in listOf(definition.windowStartsAt, definition.windowEndsAt - 1)) {
+                    val plan = ResourceContractEngine.plan(definition, state, "quote", "alice",
+                        definition.minSubmissionQuantity, now, policy = policy) as ContractSubmissionPlan.Accepted
+                    for (weekly in listOf(plan.payoutMinor - 1, plan.payoutMinor, plan.payoutMinor + 1)) {
+                        val shown = offer(definition, state, weekly = weekly, now = now)?.accepts("alice", { policy }) == true
+                        shown shouldBe (plan.payoutMinor <= weekly)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a full contributor table keeps existing suppliers only`() {
+        val quantity = ResourceContractState.MAX_TRACKED_PLAYERS.toLong()
+        val orders = order.copy(targetQuantity = 10_000, budgetMinor = 250_000)
+        val state = ResourceContractState.empty(orders).copy(
+            perPlayerQuantity = (1..quantity).associate { it.toString() to 1L },
+            acceptedQuantity = quantity, spentMinor = quantity * 25L,
+        )
+        val active = requireNotNull(offer(orders, state))
+        active.accepts("1") { error("only one submitted") } shouldBe true
+        active.accepts("new") { error("no space") } shouldBe false
+        val existing = state.copy(
+            perPlayerQuantity = state.perPlayerQuantity + ("1" to 0L),
+            acceptedQuantity = quantity - 1, spentMinor = (quantity - 1) * 25L,
+        )
+        val plan = ResourceContractEngine.plan(orders, existing, "test", "1", 2, 1_500)
+        (plan is ContractSubmissionPlan.Accepted) shouldBe true
+        requireNotNull(offer(orders, existing)).accepts("1") { error("existing key") } shouldBe true
+    }
+
+    private fun menu(vararg keys: String) = keys.map { ContractDeskOffer(it) { _, _ -> true } }
+
+    private fun line(
+        offers: List<ContractDeskOffer>, beat: Long, held: String? = null, name: String = "alice",
+    ) = requestCard(offers, name, "food_orders", held, name, beat) { error("rank not needed") }
+
+    @Test
+    fun `asides really omit the item and all twenty three orders still get a turn`() {
+        val offers = menu(*(1..23).map { "item-$it" }.toTypedArray())
+        val cycle = (0L..35L).map { requireNotNull(line(offers, it)) }
+        cycle.first() shouldBe DeskCard("Эй, alice!")
+        cycle[1] shouldBe DeskCard("Я покупаю", "item-1")
+        cycle[2] shouldBe DeskCard("Ищу", "item-2")
+        cycle[3] shouldBe DeskCard("Кухня зовёт!")
+        cycle.filterIndexed { beat, _ -> beat % 3 == 0 }.all { it.item == null } shouldBe true
+        cycle.mapNotNull { it.item } shouldBe offers.map { it.itemKey } + "item-1"
+        line(emptyList(), 0) shouldBe null
+        for (beat in 0L..35L) {
+            val card = requireNotNull(line(offers, beat, "item-22"))
+            card.matchesHand shouldBe true
+            card.item shouldBe if (beat % 3 == 2L) null else "item-22"
+            line(offers, beat, "no-order") shouldBe line(offers, beat)
+        }
+        line(offers, 2, "item-22") shouldBe DeskCard("Эй, alice!", matchesHand = true)
+    }
+
+    @Test
+    fun `a raw fish order uses an actual matching species and no duplicate display`() {
+        val menu = menu("minecraft:cod", PaperContractItems.ANY_RAW_FISH, "minecraft:cod")
+        line(menu, 1)?.item shouldBe "minecraft:cod"
+        line(menu, 2)?.item shouldBe "minecraft:salmon"
+        line(menu, 4)?.item shouldBe "minecraft:cod"
+        for (fish in PaperContractItems.rawFishKeys) {
+            line(menu, 0, fish) shouldBe DeskCard("Вижу", fish, true)
+        }
+        line(menu, 0, "minecraft:cooked_cod") shouldBe DeskCard("Эй, alice!")
+    }
+
+    @Test
+    fun `supplies are personal and only settled quantities count towards a repeat greeting`() {
+        val state = ResourceContractState.empty(order).copy(
+            acceptedQuantity = 4, spentMinor = 100, perPlayerQuantity = mapOf("alice" to 4L),
+        )
+        val pending = listOf(ContractQuotaReservation("one", "bob", 2, 50))
+        val orders = listOf(requireNotNull(offer(state = state, pending = pending)))
+        line(orders, 0)?.line shouldBe "Эй, alice!"
+        line(orders, 0, name = "bob")?.line shouldBe "Эй, bob!"
+        line(orders, 6)?.line shouldBe "За груз спасибо!"
+        line(orders, 6, name = "bob")?.line shouldBe "Есть минутка?"
+        line(orders, 1, order.itemKey) shouldBe DeskCard("Ещё куплю", order.itemKey, true)
+        line(orders, 1, order.itemKey, "bob") shouldBe DeskCard("Куплю", order.itemKey, true)
+        line(orders, 1, "minecraft:diamond")?.matchesHand shouldBe false
+        val capped = requireNotNull(offer(state = state.copy(
+            perPlayerQuantity = mapOf("alice" to 10L), acceptedQuantity = 10, spentMinor = 250,
+        )))
+        requestCard(listOf(capped), "alice", order.group, order.itemKey, "alice", 1) {
+            ContractRankPolicy.IDENTITY
+        } shouldBe null
+    }
+
+    @Test
+    fun `every phrase fits the actual bold font and names are literal`() {
+        fun width(s: String) = requireNotNull(ru.arc.paper.menu.DialogTextLayout.naturalWidth(
+            net.kyori.adventure.text.Component.text(s).decorate(net.kyori.adventure.text.format.TextDecoration.BOLD),
+        ))
+        for (group in listOf("forge_orders", "bank_orders", "food_orders", "guild_orders", "custom")) {
+            for (supplied in listOf(true, false)) for (i in 0L..14L) {
+                val chat = deskAside(group, supplied, i, "GrocerMC", 0)
+                (width(chat) in 1..ContractRequestBubble.MAX_LINE_WIDTH) shouldBe true
+                (width(requestVerb(i)) in 1..ContractRequestBubble.MAX_ITEM_LINE_WIDTH) shouldBe true
+                (width(heldRequest(i, supplied)) in 1..ContractRequestBubble.MAX_ITEM_LINE_WIDTH) shouldBe true
+            }
+        }
+        deskSalute("GrocerMC") shouldBe "Эй, GrocerMC!"
+        val longest = "W".repeat(16)
+        deskSalute(longest) shouldBe "$longest!"
+        (width(deskSalute(longest)) <= ContractRequestBubble.MAX_LINE_WIDTH) shouldBe true
+        for (bad in listOf("Nick\n", "<red>", "§1staff", "", "N".repeat(17))) deskSalute(bad) shouldBe "Эй, подходи!"
+    }
+
+    @Test
+    fun `a personal tease is occasional and never replaces an item or the first greeting`() {
+        val offers = menu("minecraft:coal")
+        for (offset in 0..6) {
+            val cycle = (0L..42L).map { beat ->
+                requireNotNull(requestCard(offers, "viewer", "forge_orders", null, "GrocerMC", beat, offset) {
+                    error("rank not needed")
+                })
+            }
+            cycle.first() shouldBe DeskCard("Эй, GrocerMC!")
+            cycle.count { it.item != null } shouldBe 28
+            val remarks = cycle.filter { it.line in setOf("Жопу подковать?", "Тебя в слитки?") }
+            remarks.map { it.line }.distinct().size shouldBe 2
+            remarks.size shouldBe 2
+            remarks.all { it.item == null } shouldBe true
+        }
+    }
+
+    @Test
+    fun `home angles survive head turns and the sign has no rear face`() {
+        for (yaw in listOf(-170f, 90f, 35f)) {
+            deskFacing(350, yaw) shouldBe 60.923325f
+            deskFacing(367, yaw) shouldBe -90f
+            deskFacing(390, yaw) shouldBe 0f
+            deskFacing(439, yaw) shouldBe -90f
+            deskFacing(999, yaw) shouldBe yaw
+        }
+        inFront(4.0, .0, 1.0, .0) shouldBe true
+        inFront(-4.0, .0, 1.0, .0) shouldBe false
+        inFront(0.0, 4.0, 1.0, .0) shouldBe false
+        inFront(1.0, 4.0, 1.0, .0) shouldBe false
+        inFront(4.0, 4.0, 1.0, .0) shouldBe true
+        inFront(1.0, 2.0, 1.0, .0) shouldBe false
+        inFront(1.6, 2.6, 1.0, .0) shouldBe false
+        inFront(3.2, 5.2, 1.0, .0) shouldBe true
+        inFront(2.0, 1.0, 1.0, .0) shouldBe true
+    }
+}
