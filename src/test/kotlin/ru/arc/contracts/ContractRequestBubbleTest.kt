@@ -138,6 +138,65 @@ class ContractRequestBubbleTest {
     }
 
     @Test
+    fun `two visitors one offer apart keep their own handles when the same words and goods move between them`() {
+        with(Stage()) {
+            val ore = mockk<ItemStack>()
+            val gold = listOf("minecraft:raw_gold")
+            val nugget = mockk<ItemStack>()
+            bubble.setPages(mapOf(coal to mapOf(alex to "Куплю"), iron to mapOf(mira to "Ищу"))) {
+                if (it == coal.single()) sample else ore
+            }
+            val (first, second) = labels.drop(4)
+            val (a, b) = icons
+            for (part in labels + icons) clearMocks(part, answers = false)
+            bubble.setPages(mapOf(iron to mapOf(alex to "Ищу"), gold to mapOf(mira to "Мне бы"))) {
+                it shouldBe gold.single()
+                nugget
+            }
+            labels.size shouldBe 6
+            icons.size shouldBe 2
+            verify(exactly = 1) {
+                first.text(match { (it as TextComponent).content() == "Ищу" })
+                second.text(match { (it as TextComponent).content() == "Мне бы" })
+                a.itemStack = ore
+                b.itemStack = nugget
+            }
+            // Read both previous models before either setter can overwrite its source.
+            bubble.setPages(mapOf(gold to mapOf(alex to "Мне бы"), iron to mapOf(mira to "Ищу"))) {
+                error("both models are already present")
+            }
+            verify(exactly = 1) { a.itemStack = nugget; b.itemStack = ore }
+            for (part in labels + icons) verify(exactly = 0) {
+                part.remove()
+                part.showTo(any<UUID>())
+                part.hideFrom(any<UUID>())
+            }
+        }
+    }
+
+    @Test
+    fun `a late arrival gets the old offer on a new handle while the first visitor gets a private line`() {
+        with(Stage()) {
+            bubble.setPages(mapOf(coal to mapOf(alex to "Куплю"))) { sample }
+            val first = labels.last()
+            val item = icons.single()
+            bubble.setPages(mapOf(coal to mapOf(mira to "Куплю"), speech to mapOf(alex to "Эй, Алекс!"))) {
+                error("same model")
+            }
+            val second = labels.last()
+            labels.size shouldBe 6
+            icons.size shouldBe 1
+            verify(exactly = 1) {
+                first.text(match { (it as TextComponent).content() == "Эй, Алекс!" })
+                second.showTo(mira)
+                item.hideFrom(alex)
+                item.showTo(mira)
+            }
+            verify(exactly = 0) { first.showTo(mira); second.showTo(alex); first.remove(); item.remove() }
+        }
+    }
+
+    @Test
     fun `shared content survives audience changes but a new viewer never receives an old nickname`() {
         with(Stage()) {
             val line = "Есть дельце!"
@@ -336,10 +395,11 @@ class ContractRequestBubbleTest {
                 }
             }
             every { renderer.spawnItem(upright, any()) } answers {
-                val model = secondArg<ItemStack>()
+                var model = secondArg<ItemStack>()
                 mockk<PacketItemDisplay>(relaxUnitFun = true).also { display ->
                     icons.add(display)
-                    every { display.itemStack } returns model
+                    every { display.itemStack } answers { model }
+                    every { display.itemStack = any() } answers { model = firstArg() }
                 }
             }
         }

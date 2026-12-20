@@ -59,7 +59,13 @@ internal class ContractRequestBubble(
                 if (recipients.isEmpty()) continue
                 require(keys.size <= 1) { "A desk line accepts one inline item" }
                 val key = keys.singleOrNull()
-                if (key != null && key !in items) models[key] = preview(key) ?: continue
+                if (key != null) {
+                    // A model can move to another audience while its old handle changes in place.
+                    // Take its copy before either setter runs. Stable handles need no copy.
+                    val old = items[key]
+                    if (old == null) models[key] = preview(key) ?: continue
+                    else if (old.viewers != recipients.keys) models[key] = old.display.itemStack
+                }
                 val page = recipients.toMap()
                 accepted[keys.toList()] = page
                 if (key != null) stock[key] = page.keys
@@ -85,8 +91,7 @@ internal class ContractRequestBubble(
                 if (old.scale != next.scale || old.inline != next.inline) label.transformation = titlePose(next)
             }
             items = reconcile(items, stock, { key ->
-                val stack = models[key] ?: items.getValue(key).display.itemStack
-                displays.spawnItem(origin, stack).apply {
+                displays.spawnItem(origin, models.getValue(key)).apply {
                     place(pose(ICON_X, CENTRE_Y, .018f, ICON_SIZE, ICON_SIZE, icon = true), restricted = true)
                     itemDisplayTransform = ItemDisplay.ItemDisplayTransform.GUI
                 }
@@ -106,23 +111,25 @@ internal class ContractRequestBubble(
         create: (K) -> D,
         change: (D, K, K) -> Unit,
     ): Map<K, Layer<D>> {
-        // Reserve matching content first. Only the exact same audience may reuse an id for new content.
-        val spare = current.entries.filter { it.key !in wanted }.associateBy { it.value.viewers }.toMutableMap()
+        // A line or item often moves from one visitor to the next on consecutive beats.
+        // Reserve handles for unchanged audiences before reassigning identical content.
+        val byAudience = current.entries.associateBy { it.value.viewers }
+        val spare = current.toMutableMap()
+        for (ids in wanted.values) byAudience[ids]?.let { spare.remove(it.key) }
         val next = wanted.mapValues { (key, ids) ->
-            val same = current[key]
-            val previous = if (same == null) spare.remove(ids) else null
-            when {
-                same != null && updateAccess(same, ids) -> same
-                previous != null -> previous.value.also { change(it.display, previous.key, key) }
-                else -> {
-                    val display = create(key)
-                    same?.let { retire(it.display) }
-                    ids.forEach(display::showTo)
-                    Layer(display, ids)
-                }
+            val previous = byAudience[ids]
+            if (previous != null) {
+                if (previous.key != key) change(previous.value.display, previous.key, key)
+                return@mapValues previous.value
             }
+            val same = spare.remove(key)
+            if (same != null && updateAccess(same, ids)) return@mapValues same
+            val display = create(key)
+            same?.let { retire(it.display) }
+            ids.forEach(display::showTo)
+            Layer(display, ids)
         }
-        spare.values.forEach { retire(it.value.display) }
+        spare.values.forEach { retire(it.display) }
         return next
     }
 

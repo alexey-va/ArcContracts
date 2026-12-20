@@ -46,5 +46,5 @@ internal fun deskAside(group: String, supplied: Boolean, round: Long, name: Stri
 
 internal fun requestVerb(order: Long): String = requests[(order % requests.size).toInt()]
 
-internal fun heldRequest(beat: Long, supplied: Boolean): String =
-    if (supplied && beat % 3 == 1L) "Ещё куплю" else matches[((beat - beat / 3) % matches.size).toInt()]
+internal fun heldRequest(order: Long, supplied: Boolean): String =
+    if (supplied && order % 2 == 1L) "Ещё куплю" else matches[(order % matches.size).toInt()]

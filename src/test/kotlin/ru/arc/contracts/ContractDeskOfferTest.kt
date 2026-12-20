@@ -181,6 +181,50 @@ class ContractDeskOfferTest {
     }
 
     @Test
+    fun `every line lasts three normal desk sweeps from the individual arrival`() {
+        val early = RequestDesk.Visit(firstSweep = 101L, itemFirst = false)
+        val late = RequestDesk.Visit(firstSweep = 103L, itemFirst = true)
+        (103L..110L).map(early::beat) shouldBe listOf(0L, 1L, 1L, 1L, 2L, 2L, 2L, 3L)
+        (103L..110L).map(late::beat) shouldBe listOf(0L, 0L, 0L, 1L, 1L, 1L, 2L, 2L)
+    }
+
+    @Test
+    fun `a hand change cannot replay a greeting or a jab from the same round`() {
+        val food = "minecraft:carrot"
+        val offers = menu(food)
+        fun card(beat: Long, held: Boolean, itemFirst: Boolean?, offset: Int) = requireNotNull(
+            requestCard(offers, "viewer", "food_orders", food.takeIf { held }, "GrocerMC", beat, offset, itemFirst) {
+                error("rank not needed")
+            },
+        )
+
+        // The customer picks up food right after Mateo spoke. The next two beats still need an item.
+        card(3, false, false, 6).line shouldBe "Не сожри заказ!"
+        card(4, true, false, 6).item shouldBe food
+        card(5, true, false, 6).item shouldBe food
+        for (first in listOf(false, true)) for (offset in 0..6) {
+            val opening = card(0, first, null, offset)
+            (opening.item != null) shouldBe first
+            val asides = mutableListOf<String>()
+            for (beat in 0L..44L) {
+                val held = card(beat, true, first, offset)
+                val empty = card(beat, false, first, offset)
+                held.matchesHand shouldBe true
+                empty.matchesHand shouldBe false
+                held.item shouldBe empty.item
+                if (held.item == null) {
+                    held.line shouldBe empty.line
+                    asides.add(held.line)
+                }
+            }
+            asides.size shouldBe 15
+            asides.count { it == "Эй, GrocerMC!" } shouldBe 1
+            asides.count { it == "Не сожри заказ!" } shouldBe 1
+            asides.count { it == "Тебя на фарш?" } shouldBe 1
+        }
+    }
+
+    @Test
     fun `a personal tease is occasional and never replaces an item or the first greeting`() {
         val offers = menu("minecraft:coal")
         for (offset in 0..6) {

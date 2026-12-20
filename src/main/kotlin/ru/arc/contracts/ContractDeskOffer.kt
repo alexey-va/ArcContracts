@@ -58,19 +58,31 @@ internal fun requestCard(
     name: String,
     beat: Long,
     offset: Int = 0,
+    itemFirst: Boolean? = null,
     policy: () -> ContractRankPolicy,
 ): DeskCard? {
     val keys = linkedSetOf<String>()
+    fun card(matchesHand: Boolean, supplied: Boolean): DeskCard {
+        // The first visible page sets the rhythm for this visit. A slot change only
+        // switches which item we advertise, never which beat contains the aside.
+        val offersFirst = itemFirst ?: matchesHand
+        val part = (beat % 3).toInt()
+        val round = beat / 3
+        val asideAt = if (offersFirst) 2 else 0
+        if (part == asideAt) {
+            return DeskCard(deskAside(group, supplied, round, name, offset), matchesHand = matchesHand)
+        }
+        val order = round * 2 + part - if (offersFirst) 0 else 1
+        if (matchesHand) return DeskCard(heldRequest(order, supplied), hand, true)
+        return DeskCard(requestVerb(order), keys.elementAt((order % keys.size).toInt()))
+    }
+
     var supplied = false
     for (offer in offers) {
         if (!offer.accepts(viewer, policy)) continue
         val returning = (offer.supplied[viewer] ?: 0L) > 0L
         if (hand != null && PaperContractItems.matchesKey(offer.itemKey, hand)) {
-            // The outline remains even on a spoken beat without an item.
-            if (beat % 3 == 2L) {
-                return DeskCard(deskAside(group, returning, beat / 3, name, offset), matchesHand = true)
-            }
-            return DeskCard(heldRequest(beat, returning), hand, matchesHand = true)
+            return card(matchesHand = true, supplied = returning)
         }
         supplied = supplied || returning
         keys.add(offer.itemKey)
@@ -79,10 +91,5 @@ internal fun requestCard(
     if (keys.remove(PaperContractItems.ANY_RAW_FISH)) {
         PaperContractItems.rawFishKeys.firstOrNull { it !in keys }?.let(keys::add)
     }
-    // A personal aside followed by two offers. Count only the offers when advancing a long menu.
-    val round = beat / 3
-    val part = (beat % 3).toInt()
-    if (part == 0) return DeskCard(deskAside(group, supplied, round, name, offset))
-    val order = round * 2 + part - 1
-    return DeskCard(requestVerb(order), keys.elementAt((order % keys.size).toInt()))
+    return card(matchesHand = false, supplied = supplied)
 }

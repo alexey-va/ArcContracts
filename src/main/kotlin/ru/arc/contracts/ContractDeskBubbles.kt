@@ -16,7 +16,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 private const val RANGE = 24.0
-private const val SPEECH_MILLIS = 3_000L
+private const val SWEEPS_PER_LINE = 3L
 private val CLOSE_VIEW_COSINE_SQUARED = cos(Math.toRadians(55.0)).let { it * it }
 
 internal data class DeskBubbleStatus(
@@ -50,6 +50,7 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
     private val desks = mutableMapOf<Int, RequestDesk>()
     private var displays: PaperPacketDisplays? = null
     private var task: ScheduledTask? = null
+    private var speechSweep = 0L
     private var retirement: CompletableFuture<Void>? = null
     private val highlights = ContractDeskHighlights(plugin) { ids -> guard { refreshHands(ids) } }
     var status = DeskBubbleStatus("inactive")
@@ -151,6 +152,9 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
             return
         }
         val now = System.currentTimeMillis()
+        // Offers expire on wall time. Speech advances on the existing 20-tick timer so a
+        // slightly early callback cannot stretch one line to four seconds and cut the next to two.
+        val sweep = speechSweep++
         val viewers = hashMapOf<UUID, DeskViewer>()
         val routes = ContractOriginGate.routes()
         desks.keys.filterNot { it in routes }.forEach(::retire)
@@ -185,10 +189,11 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
                     if (matchingDesk(offers, viewer)) viewer.mark(actor)
                     continue
                 }
-                val arrived = desk?.arrived(viewer.id) ?: now
+                val visit = desk?.visit(viewer.id)
+                val arrived = visit?.firstSweep ?: sweep
                 val card = requestCard(offers, viewer.key, group, viewer.hand, player.name,
-                    (now - arrived).coerceAtLeast(0L) / SPEECH_MILLIS,
-                    Math.floorMod(arrived + viewer.id.leastSignificantBits, 7), viewer::policy) ?: continue
+                    visit?.beat(sweep) ?: 0L,
+                    Math.floorMod(arrived + viewer.id.leastSignificantBits, 7), visit?.itemFirst, viewer::policy) ?: continue
                 if (card.matchesHand) viewer.mark(actor)
                 val item = if (card.matchesHand && card.item != null) viewer.handIcon else card.item
                 cards.getOrPut(listOfNotNull(item), ::linkedMapOf)[viewer.id] = card.line
@@ -202,7 +207,7 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
                 val owner = displays ?: PaperPacketDisplays(plugin, "contract-desks").also { displays = it }
                 RequestDesk(owner, actor, yaw)
             }
-            audience.addAll(active.reconcile(cards, now))
+            audience.addAll(active.reconcile(cards, sweep))
         }
         highlights.reconcile(viewers)
         status = DeskBubbleStatus("ready", desks.size, desks.values.sumOf { it.groups },
@@ -255,7 +260,11 @@ internal class RequestDesk(
     val carrier: Player,
     val yaw: Float,
 ) : AutoCloseable {
-    private val seenAt = mutableMapOf<UUID, Long>()
+    class Visit(val firstSweep: Long, val itemFirst: Boolean) {
+        fun beat(sweep: Long): Long = (sweep - firstSweep) / SWEEPS_PER_LINE
+    }
+
+    private val visits = mutableMapOf<UUID, Visit>()
     private val sight = PaperVisualAudience(RANGE, RANGE, RANGE)
     private val anchor = carrier.location.apply { this.yaw = this@RequestDesk.yaw; pitch = 0f }
     private val normalX = -sin(Math.toRadians(yaw.toDouble()))
@@ -267,12 +276,13 @@ internal class RequestDesk(
         private set
     val icons get() = bubble.icons
 
-    fun arrived(viewer: UUID) = seenAt[viewer]
+    fun visit(viewer: UUID) = visits[viewer]
 
-    fun reconcile(pages: Map<List<String>, Map<UUID, String>>, now: Long): Set<UUID> {
+    fun reconcile(pages: Map<List<String>, Map<UUID, String>>, sweep: Long): Set<UUID> {
         viewers = bubble.setPages(pages, PaperContractItems::preview)
-        seenAt.keys.retainAll(viewers)
-        viewers.forEach { seenAt.putIfAbsent(it, now) }
+        visits.keys.retainAll(viewers)
+        val speechOnly = pages[emptyList()].orEmpty()
+        viewers.forEach { id -> visits.getOrPut(id) { Visit(sweep, id !in speechOnly) } }
         groups = pages.values.count { page -> page.keys.any { it in viewers } }
         return viewers
     }
@@ -288,7 +298,7 @@ internal class RequestDesk(
 
     override fun close() {
         viewers = emptySet()
-        seenAt.clear()
+        visits.clear()
         try {
             bubble.close()
         } finally {
