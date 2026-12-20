@@ -27,7 +27,7 @@ jobs:
           java-version: "25"
       - name: Verify arc-core consumer architecture
         uses: alexey-va/arc-core/.github/actions/verify-consumer@cd6968209a40ad80841b14cf434a234edc08922d
-      - uses: alexey-va/arc-core/.github/actions/paper-tests@23caee1ae832e64a171711da6befb4c108710fcc
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@a2a716eab6ad3917fd3692efd7c6688f8a3e2d22
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - name: Run unit tests
         run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon --build-cache test
@@ -47,7 +47,7 @@ jobs:
             build/reports/tests/integrationTest/
             build/test-results/integrationTest/
             build/reports/jacoco/test/
-          if-no-files-found: warn
+          if-no-files-found: error
       - name: Build deterministic JARs and stage immutable Maven artifacts
         run: >-
           ./gradlew --no-daemon --build-cache shadowJar

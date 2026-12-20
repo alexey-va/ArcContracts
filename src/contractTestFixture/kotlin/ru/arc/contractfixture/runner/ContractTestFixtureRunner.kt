@@ -17,7 +17,7 @@ import kotlin.coroutines.Continuation
 
 /** CI-only runner loaded below the ArcContracts plugin loader; never shipped in the production JAR. */
 class ContractTestFixtureRunner(private val plugin: JavaPlugin) : Runnable, AutoCloseable {
-    private var desk: NPC? = null
+    private val desks = mutableListOf<NPC>()
 
     override fun run() {
         check(plugin.server.ip == "127.0.0.1" && !plugin.server.onlineMode) {
@@ -57,13 +57,19 @@ class ContractTestFixtureRunner(private val plugin: JavaPlugin) : Runnable, Auto
         check(citizens.isEnabled) { "Contract test fixture requires enabled Citizens" }
         val world = plugin.server.getWorld(ContractOriginGate.ORIGIN_WORLD)
             ?: error("Contract fixture world is unavailable: ${ContractOriginGate.ORIGIN_WORLD}")
-        // Keep the same fixture compatible with Paper 1.21.11 and 26.1.2.
+        // Keep the spawn deterministic on the supported Paper versions, including 26.3.
         @Suppress("DEPRECATION")
         world.setGameRule(GameRule.SPAWN_RADIUS, 0)
-        val location = world.spawnLocation.clone().add(2.0, 0.0, 0.0)
-        val created = CitizensAPI.getNPCRegistry().createNPC(EntityType.PLAYER, DESK_NAME)
-        check(created.spawn(location)) { "Contract test desk NPC did not spawn" }
-        desk = created
+        val registry = CitizensAPI.getNPCRegistry()
+        fun spawn(type: EntityType, name: String, offset: Double, yaw: Float): NPC {
+            val npc = registry.createNPC(type, name)
+            desks += npc
+            val location = world.spawnLocation.clone().add(offset, 0.0, 0.0).apply { this.yaw = yaw }
+            check(npc.spawn(location)) { "Contract test desk $name did not spawn" }
+            return npc
+        }
+        val playerDesk = spawn(EntityType.PLAYER, DESK_NAME, 2.0, 90f)
+        val villagerDesk = spawn(EntityType.VILLAGER, "E2E_Clerk", -2.0, -90f)
 
         val host = checkNotNull(plugin.server.servicesManager.load(ArcContractsHostConfiguration::class.java)) {
             "ARC host configuration service is unavailable"
@@ -71,19 +77,17 @@ class ContractTestFixtureRunner(private val plugin: JavaPlugin) : Runnable, Auto
         val contractsConfig = object : ContractsConfig(
             ConfigManager.of(host.legacyDataPath(), "modules/contracts.yml"),
         ) {
-            override val submissionNpcRoutes: Map<Int, String> = mapOf(created.id to "spawn")
+            override val submissionNpcRoutes: Map<Int, String> = mapOf(playerDesk.id to "spawn", villagerDesk.id to "spawn")
         }
         // Test-only route replacement; authorization is still minted only by the
-        // production NPCRightClickEvent listener after the client clicks this NPC.
+        // production NPCRightClickEvent listener after the client clicks a configured NPC.
         ContractOriginGate.configure(contractsConfig)
-        plugin.logger.info(
-            "CONTRACT_TEST_FIXTURE_READY:${created.id}:${world.name}:${location.x}:${location.y}:${location.z}",
-        )
+        plugin.logger.info("CONTRACT_TEST_FIXTURE_READY:${playerDesk.id}:${villagerDesk.id}:${world.name}")
     }
 
     override fun close() {
-        desk?.destroy()
-        desk = null
+        desks.forEach { it.destroy() }
+        desks.clear()
     }
 
     companion object {
