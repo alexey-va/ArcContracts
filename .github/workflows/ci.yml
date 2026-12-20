@@ -36,7 +36,7 @@ jobs:
       - name: Verify Docker daemon
         run: docker info
       - name: Run Redis integration tests
-        run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon --build-cache integrationTest
+        run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon --build-cache integrationTest --rerun
       - name: Preserve unit and integration reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
