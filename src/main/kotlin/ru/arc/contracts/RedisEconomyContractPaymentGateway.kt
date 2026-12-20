@@ -3,12 +3,27 @@ package ru.arc.contracts
 import dev.unnm3d.rediseconomy.api.RedisEconomyAPI
 import dev.unnm3d.rediseconomy.currency.Currency
 import net.milkbowl.vault.economy.EconomyResponse
+import org.bukkit.plugin.PluginManager
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeoutOrNull
+
+internal class ContractPayments(val status: String, val gateway: ContractPaymentGateway? = null)
+
+/** Main-thread preparation. Keep the optional API out of the absent-plugin branch and the storage worker. */
+internal fun prepareContractPayments(plugins: PluginManager): ContractPayments {
+    if (!plugins.isPluginEnabled("RedisEconomy")) return ContractPayments("plugin_unavailable")
+    return try {
+        RedisEconomyContractPaymentGateway.prepare()
+    } catch (_: LinkageError) {
+        ContractPayments("api_incompatible")
+    } catch (_: RuntimeException) {
+        ContractPayments("api_unavailable")
+    }
+}
 
 /** RedisEconomy adapter; a provider mutation is attempted at most once. */
 class RedisEconomyContractPaymentGateway(
@@ -106,6 +121,11 @@ class RedisEconomyContractPaymentGateway(
         runCatching { UUID.fromString(playerId) }.getOrNull()
 
     companion object {
+        internal fun prepare(): ContractPayments {
+            if (RedisEconomyAPI.getAPI()?.defaultCurrency == null) return ContractPayments("api_unavailable")
+            return ContractPayments("ready", RedisEconomyContractPaymentGateway())
+        }
+
         private const val REMOTE_CONFIRMATION_TIMEOUT_MILLIS = 5_000L
         private const val REMOTE_CONFIRMATION_DELAY_MILLIS = 50L
     }

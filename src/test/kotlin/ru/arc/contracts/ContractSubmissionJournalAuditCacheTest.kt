@@ -186,11 +186,11 @@ class ContractSubmissionJournalAuditCacheTest : StringSpec({
                 unmockkObject(ContractMarketPricing)
             }
 
-            fun replicate(record: ContractSubmissionJournalRecord, corrupt: Boolean = false) {
+            fun replicate(record: ContractSubmissionJournalRecord, corrupt: Boolean = false, origin: String = "spawn") {
                 val data = gson.toJsonTree(record).asJsonObject
                 if (corrupt) data.getAsJsonArray("itemPayloads")[0].asJsonObject.addProperty("serializedSha256", "0".repeat(64))
                 val message = mapOf("type" to "UPDATE", "id" to record.id(), "data" to data.toString())
-                updates.captured.consume(channel, gson.toJson(message), "spawn")
+                updates.captured.consume(channel, gson.toJson(message), origin)
             }
             fun awaitViews(reserved: Long, error: String?) = runBlocking {
                 eventually(5.seconds) {
@@ -205,6 +205,8 @@ class ContractSubmissionJournalAuditCacheTest : StringSpec({
             ContractsManager.commandState().auditFailed shouldBe true
             ContractsManager.commandState().journalRecords shouldBe null
             val next = journal(current, plan("next", current))
+            // A stale local cancellation must not release another pending reservation.
+            replicate(ContractSubmissionJournalEngine.cancelPrepared(pending, "cancelled", now), origin = "TEST-SERVER")
             replicate(next)
             awaitViews(16L, digestMismatch)
             replicate(oldTerminal)

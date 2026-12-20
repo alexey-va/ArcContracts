@@ -51,11 +51,21 @@ open class ArcContractsPlugin : JavaPlugin() {
         }
         runtime.registerContractsHealth(CONTRACTS_HEALTH_REPORT_PERIOD_TICKS) {
             val available = ContractsManager.isAvailable()
+            val paymentsRequired = available && ContractsManager.isLeader() && ContractsManager.mode() == ContractsMode.ENFORCE
+            val paymentsReady = ContractsRuntime.payments?.gateway != null
             RuntimeHealthContribution(
-                state = if (preparing) RuntimeHealthState.STARTING else if (!ContractsManager.enabled() || available)
-                    RuntimeHealthState.UP else RuntimeHealthState.DEGRADED,
+                state = when {
+                    preparing -> RuntimeHealthState.STARTING
+                    !ContractsManager.enabled() -> RuntimeHealthState.UP
+                    !available || (paymentsRequired && !paymentsReady) -> RuntimeHealthState.DEGRADED
+                    else -> RuntimeHealthState.UP
+                },
                 schemas = mapOf("season_catalog" to ContractsConfig.SEASON_CATALOG_SCHEMA_VERSION),
-                dependencies = mapOf("shared_redis" to (redisClient != null), "contracts_state" to available),
+                dependencies = buildMap {
+                    put("shared_redis", redisClient != null)
+                    put("contracts_state", available)
+                    if (paymentsRequired) put("redis_economy", paymentsReady)
+                },
             )
         }
         runtime.tasks.runTimer(20L, 20L) { if (!preparing) ContractsManager.publishMetrics() }
@@ -155,6 +165,7 @@ open class ArcContractsPlugin : JavaPlugin() {
     }
 
     private fun registerListeners() {
+        server.pluginManager.registerEvents(ContractsRuntime.PaymentListener, this)
         val protection = SeasonTrophyProtectionListener()
         server.pluginManager.registerEvents(protection, this)
         trophyProtection = protection

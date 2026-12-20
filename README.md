@@ -4,8 +4,8 @@ ArcContracts is the standalone Paper plugin for RusCrafting's contracts and seas
 
 The runtime and its Java API have independent immutable Maven coordinates:
 
-- Runtime plugin: `ru.ruscrafting:ArcContracts:0.1.2`
-- Java API: `ru.ruscrafting.arc:arc-contracts-api:0.1.0`
+- Runtime plugin: `ru.ruscrafting:ArcContracts` at `pluginVersion` in `gradle.properties`
+- Java API: `ru.ruscrafting.arc:arc-contracts-api` at `contractsApiVersion` in the same file
 
 ARC shades the API once. ArcContracts consumes it as `compileOnly`; add-ons should do the same and must not embed the API or shared provider implementations. Change `contractsApiVersion` before publishing a contract change. Runtime releases do not require an API version change.
 
@@ -17,6 +17,19 @@ number of submissions requiring review. Only the local console can use
 `/arc contracts debug` to inspect aggregate journal, admission and refresh
 state. A dash means that the value is unavailable. Neither command starts
 recovery or queries Redis.
+
+Contract repositories use the server name of the host Redis connection as
+their local origin. Every server must have a unique name. Delayed local
+notifications cannot replace a newer journal transition. Replicas continue
+to receive the same entity messages from the leader.
+
+The board, journal and weekly leaderboard need the shared Redis service.
+Only submissions on the enforcing leader require RedisEconomy. The console
+field `redis_economy` reports the binding checked at startup or reload
+(`ready`, `plugin_unavailable`, `api_unavailable` or `api_incompatible`).
+Disabling RedisEconomy immediately blocks new submissions, including quotes
+from open forms, before inventory removal. Reads remain available. Restoring
+payments requires a successful ArcContracts reload or restart with RedisEconomy enabled.
 
 `/arc contracts hand` searches the current book for the main-hand item,
 including both species-specific and general raw fish orders. Browsing shows

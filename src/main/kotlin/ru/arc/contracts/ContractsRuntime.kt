@@ -1,6 +1,10 @@
 package ru.arc.contracts
 
 import com.google.gson.Gson
+import org.bukkit.event.EventHandler
+import org.bukkit.event.EventPriority
+import org.bukkit.event.Listener
+import org.bukkit.event.server.PluginDisableEvent
 import org.bukkit.plugin.java.JavaPlugin
 import ru.arc.contracts.api.ArcContractsHostConfiguration
 import ru.arc.logging.ArcLogging
@@ -29,6 +33,19 @@ internal object ContractsRuntime {
     val gson: Gson = Gson()
     var redis: PaperRedisClient? = null
         private set
+    @Volatile var payments: ContractPayments? = null
+        private set
+
+    object PaymentListener : Listener {
+        @EventHandler(priority = EventPriority.LOWEST)
+        fun onDisable(event: PluginDisableEvent) {
+            if (event.plugin.name == "RedisEconomy" && payments != null) {
+                // Stop new submissions immediately. Only a new preparation can bind a provider again.
+                payments = ContractPayments("plugin_unavailable")
+            }
+        }
+    }
+
     private val metricSnapshotPublisher = ContractMetricSnapshotPublisher()
     private var worker: BoundedAsyncExecutor? = null
     @Volatile private var admissionReady = true // Offline/domain fixtures do not install a plugin worker.
@@ -57,6 +74,7 @@ internal object ContractsRuntime {
         capturedDataPath = host.legacyDataPath()
         capturedServerName = host.serverName()
         this.redis = redis
+        payments = prepareContractPayments(plugin.server.pluginManager)
         metricSnapshotPublisher.attach(metricsService)
         val loggingConfig = LoggingModuleConfig(logging)
         ArcLogging.install(
@@ -157,6 +175,7 @@ internal object ContractsRuntime {
         worker = null
         metricSnapshotPublisher.close()
         redis = null
+        payments = null
     }
 }
 

@@ -74,6 +74,7 @@ internal class ContractsCommands(
             !state.ready -> "Доска пока недоступна."
             state.submissions -> "Сдача открыта."
             state.mode == ContractsMode.OBSERVE -> "Режим наблюдения. Сдача закрыта."
+            state.leader == true && state.paymentStatus != "ready" -> "Выплаты пока недоступны."
             else -> "Здесь доступен только просмотр."
         }
         sender.sendMessage(TextUtils.mm("<gold>Контракты <dark_gray>· <white>$status"))
@@ -327,6 +328,7 @@ internal class ContractsCommandState(
     val mode: ContractsMode?,
     val leader: Boolean?,
     val redis: Boolean,
+    val paymentStatus: String?,
     val submissions: Boolean,
     val orders: Int?,
     val inFlight: Int,
@@ -341,7 +343,7 @@ internal class ContractsCommandState(
 ) {
     fun debugLine(): String = StructuredDebugLine("ARCCONTRACTS_DEBUG").line(
         "version" to version, "ready" to ready, "admission" to admission, "enabled" to enabled,
-        "mode" to mode?.label, "leader" to leader, "redis" to redis, "submissions" to submissions,
+        "mode" to mode?.label, "leader" to leader, "redis" to redis, "redis_economy" to paymentStatus, "submissions" to submissions,
         "orders" to orders, "submissions_in_flight" to inFlight, "refreshing" to refreshing,
         "last_refresh_age_s" to lastRefreshAgeSeconds, "journal_available" to (journalRecords != null),
         "audit_failed" to auditFailed, "journal_records" to journalRecords, "payment_started" to paymentStarted,

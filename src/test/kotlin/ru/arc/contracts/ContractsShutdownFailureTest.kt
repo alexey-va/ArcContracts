@@ -86,11 +86,16 @@ private fun failedTerminalRepository(failure: Throwable): CachedRepository<Clean
     ).apply { markDirty(CleanupRecord("pending")) }
 }
 
-internal fun withContractsManager(leaderServer: String = "test-server", block: (MutableSet<String>, PaperRedisClient) -> Unit) {
+internal fun withContractsManager(
+    leaderServer: String = "test-server",
+    mode: ContractsMode = ContractsMode.OBSERVE,
+    beforeInstall: (MockBukkitTestRuntime) -> Unit = {},
+    block: (MutableSet<String>, PaperRedisClient) -> Unit,
+) {
     MockBukkitTestRuntime.open().use { paper ->
         val root = Files.createTempDirectory("contracts-shutdown-failure")
         Files.createDirectories(root.resolve("modules"))
-        Files.writeString(root.resolve("modules/contracts.yml"), "enabled: true\nmode: observe\nleader-server: $leaderServer\n")
+        Files.writeString(root.resolve("modules/contracts.yml"), "enabled: true\nmode: ${mode.label}\nleader-server: $leaderServer\n")
         val channels = linkedSetOf<String>()
         val redis = mockk<PaperRedisClient>(relaxed = true)
         every { redis.loadMap(any()) } returns CompletableFuture.completedFuture(emptyMap())
@@ -104,6 +109,7 @@ internal fun withContractsManager(leaderServer: String = "test-server", block: (
             override fun sharedRedisGeneration(): Long = 1L
             override fun commandText(key: String, fallback: String): Component = Component.text(fallback)
         }
+        beforeInstall(paper)
         ContractsRuntime.install(paper.createSimplePlugin("ContractsShutdownTest"), host, redis, null, ru.arc.config.ConfigManager.empty())
         mockkConstructor(ContractSelectionRuntime::class)
         try {

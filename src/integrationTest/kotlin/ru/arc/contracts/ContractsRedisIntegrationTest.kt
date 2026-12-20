@@ -74,6 +74,11 @@ class ContractsRedisIntegrationTest : StringSpec({
                                 committed,
                                 definition,
                             )).getOrThrow()
+                            journalRepo.save(prepared).getOrThrow()
+                            journalRepo.saveDirty().getOrThrow()
+                            val started = ContractSubmissionJournalEngine.beginItemRemoval(prepared, 1_602L)
+                            journalRepo.save(started).getOrThrow()
+                            journalRepo.saveDirty().getOrThrow()
                             journalRepo.save(manualReview).getOrThrow()
                             stateRepo.saveDirty().getOrThrow()
                             journalRepo.saveDirty().getOrThrow()
@@ -88,6 +93,7 @@ class ContractsRedisIntegrationTest : StringSpec({
                             val durableState = reloadedStateRepo.allNow().single().state
                             val durableReview = reloadedJournalRepo.allNow().single()
                             durableState.acceptedQuantity shouldBe 2L
+                            durableReview.revision shouldBe manualReview.revision
                             durableReview.status shouldBe ContractSubmissionJournalStatus.MANUAL_REVIEW
                             durableReview.quotaReservation()?.quantity shouldBe 8L
                             ResourceContractEngine.plan(
@@ -157,6 +163,7 @@ private fun stateRepository(
     id = "$namespace:state",
     storageKey = "$namespace:states",
     updateChannel = "$namespace:states:updates",
+    localSyncOrigin = "survival",
     scope = scope,
 ) {
     loadAllOnStart(true)
@@ -175,6 +182,7 @@ private fun journalRepository(
     id = "$namespace:journal",
     storageKey = "$namespace:journals",
     updateChannel = "$namespace:journals:updates",
+    localSyncOrigin = "survival",
     scope = scope,
 ) {
     loadAllOnStart(true)

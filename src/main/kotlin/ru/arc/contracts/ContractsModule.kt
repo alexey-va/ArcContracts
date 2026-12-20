@@ -233,18 +233,16 @@ object ContractsManager {
         try {
             ensureCurrentStates(loaded, newRepo)
             recoverInterruptedJournals(loaded, newRepo, newJournalRepo)
+            // Weekly leaderboard reads use this scope even on replicas without a payment provider.
             val newSubmissionScope =
                 if (SUBMISSION_RUNTIME_READY) CoroutineScope(Dispatchers.IO + SupervisorJob()) else null
-            val newSubmissionCoordinator =
-                if (SUBMISSION_RUNTIME_READY) {
-                    ContractSubmissionCoordinator(
-                        RedisContractSubmissionPersistence(newRepo, newJournalRepo),
-                        PaperContractInventoryGateway(),
-                        RedisEconomyContractPaymentGateway(),
-                    )
-                } else {
-                    null
-                }
+            val newSubmissionCoordinator = ContractsRuntime.payments?.gateway?.takeIf { SUBMISSION_RUNTIME_READY }?.let { payment ->
+                ContractSubmissionCoordinator(
+                    RedisContractSubmissionPersistence(newRepo, newJournalRepo),
+                    PaperContractInventoryGateway(),
+                    payment,
+                )
+            }
             val seasonRuntime = createSeasonRuntime(loaded, newRepo, redis, ContractsRuntime.gson)
             val newSelection = ContractSelectionRuntime(
                 redis = redis,
@@ -447,9 +445,10 @@ object ContractsManager {
             version = ContractsRuntime.plugin.pluginMeta.version,
             admission = admission, ready = ready, enabled = config?.enabled, mode = config?.mode,
             leader = config?.let { isLeader() }, redis = ContractsRuntime.redis != null,
+            paymentStatus = ContractsRuntime.payments?.status?.takeIf { admission },
             submissions = submissionsEnabled(), orders = if (ready) readViews.size else null,
             inFlight = submissionsInFlight.size, refreshing = refreshPending.get(),
-            lastRefreshAgeSeconds = lastRefreshMillis?.let { (System.currentTimeMillis() - it).coerceAtLeast(0L) / 1_000 },
+            lastRefreshAgeSeconds = lastRefreshMillis?.takeIf { ready }?.let { (System.currentTimeMillis() - it).coerceAtLeast(0L) / 1_000 },
             auditFailed = failed, manualReview = journal?.manualReviewCount, journalRecords = journal?.totalRecords,
             paymentStarted = journal?.stateCounts?.get(ContractSubmissionJournalStatus.PAYMENT_STARTED.label),
             capacityRemaining = journal?.capacityRemaining, oldestAttentionSeconds = journal?.oldestAttentionAgeSeconds,
@@ -465,7 +464,8 @@ object ContractsManager {
 
     @JvmStatic
     fun submissionsEnabled(): Boolean =
-        SUBMISSION_RUNTIME_READY && isAvailable() && isLeader() && mode() == ContractsMode.ENFORCE
+        SUBMISSION_RUNTIME_READY && isAvailable() && isLeader() && mode() == ContractsMode.ENFORCE &&
+            submissionCoordinator != null && ContractsRuntime.payments?.gateway != null
 
     @JvmStatic
     fun seasonMoneyEnabled(): Boolean =
@@ -686,7 +686,6 @@ object ContractsManager {
         if (quote.playerId != playerId.toString()) {
             return CompletableFuture.completedFuture(ContractSubmissionOutcome.Rejected(SubmissionRejection.INVALID_REQUEST))
         }
-        val policy = ContractRankPolicyResolver.resolve(player)
         val submissionId = "arc-${UUID.randomUUID()}"
         val result = CompletableFuture<ContractSubmissionOutcome>()
         result.thenAccept { outcome ->
@@ -702,6 +701,7 @@ object ContractsManager {
         if (!submissionsEnabled() || currentScope == null || coordinator == null) {
             return result.apply { complete(ContractSubmissionOutcome.Unavailable(submissionId)) }
         }
+        val policy = ContractRankPolicyResolver.resolve(player)
         if (!submissionsInFlight.add(playerId)) {
             return result.apply {
                 complete(ContractSubmissionOutcome.Rejected(SubmissionRejection.SUBMISSION_IN_PROGRESS))

@@ -84,6 +84,7 @@ class ContractsCompletionTest : StringSpec({
             consoleText.plain() shouldContain "ARCCONTRACTS_DEBUG version="
             consoleText.plain() shouldContain "ready=true"
             consoleText.plain() shouldContain "mode=observe"
+            consoleText.plain() shouldContain "redis_economy=plugin_unavailable"
             consoleText.plain() shouldContain "submissions=false"
             consoleText.plain() shouldContain "journal_records=0"
             consoleText.plain() shouldContain "manual_review=0"
@@ -94,8 +95,42 @@ class ContractsCompletionTest : StringSpec({
             consoleText.plain() shouldNotContain "/arc contracts status"
             commands.execute(console, arrayOf("debug"))
             consoleText.plain() shouldContain "ready=false"
+            consoleText.plain() shouldContain "last_refresh_age_s=-"
+            consoleText.plain() shouldContain "redis_economy=-"
             consoleText.plain() shouldContain "journal_records=-"
             consoleText.plain() shouldContain "orders=-"
+        }
+    }
+
+    "an enforce leader with no wallet keeps board and leaderboard reads but rejects even an existing quote" {
+        withContractsManager(mode = ContractsMode.ENFORCE) { _, _ ->
+            every { anyConstructed<ContractSelectionRuntime>().start() } just Runs
+            ContractsManager.init()
+            ContractsManager.refreshReadModels()
+            val console = mockk<ConsoleCommandSender>()
+            val messages = captureMessages(console)
+            commands.execute(console, arrayOf("admin"))
+            messages.plain() shouldContain "Выплаты пока недоступны"
+            messages.plain() shouldContain "/arc contracts status"
+            commands.execute(console, arrayOf("debug"))
+            messages.plain() shouldContain "ready=true"
+            messages.plain() shouldContain "leader=true"
+            messages.plain() shouldContain "mode=enforce"
+            messages.plain() shouldContain "redis_economy=plugin_unavailable"
+            messages.plain() shouldContain "submissions=false"
+            messages.plain() shouldContain "journal_available=true"
+            ContractsManager.weeklyLeaderboard().get(5, java.util.concurrent.TimeUnit.SECONDS).entries.isEmpty() shouldBe true
+
+            val id = java.util.UUID.randomUUID()
+            val player = mockk<Player> { every { uniqueId } returns id }
+            val quote = ContractSubmissionQuote("stone", 1, id.toString(), 1, 100, 0, System.currentTimeMillis())
+            val offered = mockk<PreparedContractInventory>()
+            ContractsManager.quote(player, "stone", 1) shouldBe null
+            val outcome = ContractsManager.submit(player, quote, offeredInventory = offered).join()
+            (outcome is ContractSubmissionOutcome.Unavailable) shouldBe true
+            io.mockk.verify(exactly = 0) { player.inventory }
+            io.mockk.coVerify(exactly = 0) { offered.removeExact(any()) }
+            ContractsManager.journalSummary().totalRecords shouldBe 0
         }
     }
 })
