@@ -319,7 +319,7 @@ object NpcContractDepositGui : Listener {
             desk.storage.pending = false
             processing -= desk.player.uniqueId
             desk.result = SaleResult(accepted, payout, acceptedItems.toMap(), desk.storage.snapshot(), review, rejection)
-            if (desk.player.isOnline) {
+            if (desk.storage.currentSession()) {
                 if (accepted > 0) desk.player.sendMessage(text("success", "<#2bba43>Принято <quantity> шт. +<price><white>💰</white>",
                     "quantity" to Component.text(accepted), "price" to Component.text(formatContractMoney(payout))))
                 if (review) feedback(desk.player, "review", "<#c42323>Сдача остановлена для проверки. Не повторяйте её до разбора администратором.")
@@ -330,6 +330,7 @@ object NpcContractDepositGui : Listener {
             }
         }
         fun submitNext(accepted: Long, payout: Long) {
+            if (!desk.storage.currentSession()) return finish(accepted, payout)
             val orders = views(desk.player, desk.group)
             val offeredItems = desk.storage.snapshot().filterNotNull().groupBy(PaperContractItems::keyOf)
             val quote = offeredItems.entries.firstNotNullOfOrNull { (key, stacks) ->
@@ -348,7 +349,7 @@ object NpcContractDepositGui : Listener {
             if (prepared == null) { finish(accepted, payout); return }
             ContractsManager.submit(desk.player, quote, offeredInventory = prepared).whenCompleteSync(requireNotNull(tasks)) { outcome, failure ->
                 if (failure != null || outcome == null || outcome is ContractSubmissionOutcome.ManualReview || outcome is ContractSubmissionOutcome.Unavailable) {
-                    if (desk.player.isOnline && outcome != null) {
+                    if (desk.storage.currentSession() && outcome != null) {
                         desk.player.sendMessage(ContractPlayerMessages.render(outcome, config, desk.group))
                     }
                     finish(accepted, payout, review = true)
@@ -361,7 +362,7 @@ object NpcContractDepositGui : Listener {
                             acceptedItems[label] = acceptedItems.getOrDefault(label, 0) + removed
                         }
                     }
-                    desk.session.refresh()
+                    if (desk.storage.currentSession()) desk.session.refresh()
                     submitNext(accepted + outcome.receipt.quantity, payout + outcome.receipt.payoutMinor)
                 } else finish(accepted, payout, rejection = ContractPlayerMessages.render(outcome, config, desk.group))
             }

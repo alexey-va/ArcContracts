@@ -3,13 +3,22 @@ package ru.arc.contracts
 import dev.unnm3d.rediseconomy.api.RedisEconomyAPI
 import dev.unnm3d.rediseconomy.currency.Currency
 import net.milkbowl.vault.economy.EconomyResponse
+import org.bukkit.Bukkit
 import org.bukkit.plugin.PluginManager
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.UUID
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** Immutable main-thread identity for one submission, including settlement after logout. */
+internal class ContractSeller(val id: UUID, val name: String) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ContractSeller>
+}
 
 internal class ContractPayments(val status: String, val gateway: ContractPaymentGateway? = null)
 
@@ -27,6 +36,7 @@ internal fun prepareContractPayments(plugins: PluginManager): ContractPayments {
 
 /** RedisEconomy adapter; a provider mutation is attempted at most once. */
 class RedisEconomyContractPaymentGateway(
+    private val playerName: suspend (UUID) -> String? = { id -> onBukkitMain { Bukkit.getPlayer(id)?.name } },
     private val apiProvider: () -> RedisEconomyAPI? = RedisEconomyAPI::getAPI,
 ) : ContractPaymentGateway {
     override suspend fun balanceMinor(playerId: String): Long? {
@@ -57,9 +67,12 @@ class RedisEconomyContractPaymentGateway(
             ?: return ContractPaymentEvidence(false, remoteBefore, "provider_balance_overflow")
 
         val amount = BigDecimal.valueOf(amountMinor, 2).toDouble()
+        // UUID overloads update the username index and broadcast the supplied name to other servers.
+        val accountName = playerName(uuid)?.takeIf(String::isNotBlank)
+            ?: return ContractPaymentEvidence(false, remoteBefore, "player_name_unavailable")
         val response: EconomyResponse =
             try {
-                currency.depositPlayer(uuid, currency.currencyName, amount, reason)
+                currency.depositPlayer(uuid, accountName, amount, reason)
             } catch (_: Throwable) {
                 return ContractPaymentEvidence(
                     providerAccepted = null,
@@ -123,7 +136,10 @@ class RedisEconomyContractPaymentGateway(
     companion object {
         internal fun prepare(): ContractPayments {
             if (RedisEconomyAPI.getAPI()?.defaultCurrency == null) return ContractPayments("api_unavailable")
-            return ContractPayments("ready", RedisEconomyContractPaymentGateway())
+            val gateway = RedisEconomyContractPaymentGateway(playerName = { id ->
+                coroutineContext[ContractSeller]?.takeIf { it.id == id }?.name
+            })
+            return ContractPayments("ready", gateway)
         }
 
         private const val REMOTE_CONFIRMATION_TIMEOUT_MILLIS = 5_000L

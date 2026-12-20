@@ -20,6 +20,9 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
         every { currency.currencyName } returns "vault"
     }
 
+    fun sellerGateway(api: RedisEconomyAPI, playerId: UUID) =
+        RedisEconomyContractPaymentGateway(playerName = { id -> "StoneSeller".takeIf { id == playerId } }) { api }
+
     "reads balance from remote Redis instead of the local cache" {
         runTest {
             val playerId = UUID.randomUUID()
@@ -51,17 +54,33 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
             val api = api(currency)
             every { currency.getBalance(playerId) } returns 100.0
             every { currency.getAccountRedis(playerId) } returnsMany listOf(remote(100.0), remote(100.0), remote(120.0))
-            every { currency.depositPlayer(playerId, "vault", 20.0, "arc-contract:remote-success") } returns
+            every { currency.depositPlayer(playerId, "StoneSeller", 20.0, "arc-contract:remote-success") } returns
                 EconomyResponse(20.0, 120.0, EconomyResponse.ResponseType.SUCCESS, null)
 
-            RedisEconomyContractPaymentGateway { api }.deposit(
+            sellerGateway(api, playerId).deposit(
                 playerId.toString(),
                 2_000L,
                 "arc-contract:remote-success",
             ) shouldBe
                 ContractPaymentEvidence(true, 12_000L)
 
-            verify(exactly = 1) { currency.depositPlayer(playerId, "vault", 20.0, "arc-contract:remote-success") }
+            verify(exactly = 1) { currency.depositPlayer(playerId, "StoneSeller", 20.0, "arc-contract:remote-success") }
+        }
+    }
+
+    "a missing or empty seller name never becomes a currency or null alias" {
+        runTest {
+            val playerId = UUID.randomUUID()
+            val currency = mockk<Currency>()
+            val api = api(currency)
+            every { currency.getBalance(playerId) } returns 0.0
+            every { currency.getAccountRedis(playerId) } returns remote(0.0)
+            for (name in listOf(null, "  ")) {
+                val gateway = RedisEconomyContractPaymentGateway(playerName = { name }) { api }
+                gateway.deposit(playerId.toString(), 24_992L, "arc-contract:uncached") shouldBe
+                    ContractPaymentEvidence(false, 0L, "player_name_unavailable")
+            }
+            verify(exactly = 0) { currency.depositPlayer(any<UUID>(), any(), any(), any()) }
         }
     }
 
@@ -72,10 +91,10 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
             val api = api(currency)
             every { currency.getBalance(playerId) } returns 100.0
             every { currency.getAccountRedis(playerId) } returns remote(100.0)
-            every { currency.depositPlayer(playerId, "vault", 20.0, "arc-contract:remote-timeout") } returns
+            every { currency.depositPlayer(playerId, "StoneSeller", 20.0, "arc-contract:remote-timeout") } returns
                 EconomyResponse(20.0, 120.0, EconomyResponse.ResponseType.SUCCESS, null)
 
-            val evidence = RedisEconomyContractPaymentGateway { api }.deposit(
+            val evidence = sellerGateway(api, playerId).deposit(
                 playerId.toString(),
                 2_000L,
                 "arc-contract:remote-timeout",
@@ -83,7 +102,7 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
 
             evidence.providerAccepted shouldBe null
             evidence.balanceAfterMinor shouldBe 10_000L
-            verify(exactly = 1) { currency.depositPlayer(playerId, "vault", 20.0, "arc-contract:remote-timeout") }
+            verify(exactly = 1) { currency.depositPlayer(playerId, "StoneSeller", 20.0, "arc-contract:remote-timeout") }
         }
     }
 
@@ -95,7 +114,7 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
             every { currency.getBalance(playerId) } returns 100.0
             every { currency.getAccountRedis(playerId) } returns remote(99.99)
 
-            RedisEconomyContractPaymentGateway { api }.deposit(
+            sellerGateway(api, playerId).deposit(
                 playerId.toString(),
                 2_000L,
                 "arc-contract:drift",
@@ -115,10 +134,10 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
                 remote(100_002_403.42407733),
                 remote(100_002_418.42407733),
             )
-            every { currency.depositPlayer(playerId, "vault", 15.0, "arc-contract:fractional") } returns
+            every { currency.depositPlayer(playerId, "StoneSeller", 15.0, "arc-contract:fractional") } returns
                 EconomyResponse(15.0, 100_002_418.42407733, EconomyResponse.ResponseType.SUCCESS, null)
 
-            RedisEconomyContractPaymentGateway { api }.deposit(
+            sellerGateway(api, playerId).deposit(
                 playerId.toString(),
                 1_500L,
                 "arc-contract:fractional",
@@ -137,7 +156,7 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
                 it.completeExceptionally(IllegalStateException("remote unavailable"))
             }
 
-            RedisEconomyContractPaymentGateway { api }.deposit(
+            sellerGateway(api, playerId).deposit(
                 playerId.toString(),
                 2_000L,
                 "arc-contract:remote-error",
@@ -154,11 +173,11 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
             val api = api(currency)
             every { currency.getBalance(playerId) } returns 100.0
             every { currency.getAccountRedis(playerId) } returnsMany listOf(remote(100.0), remote(100.0))
-            every { currency.depositPlayer(playerId, "vault", 20.0, "arc-contract:provider-throw") } throws
+            every { currency.depositPlayer(playerId, "StoneSeller", 20.0, "arc-contract:provider-throw") } throws
                 IllegalStateException("provider call failed")
 
             val evidence =
-                RedisEconomyContractPaymentGateway { api }.deposit(
+                sellerGateway(api, playerId).deposit(
                     playerId.toString(),
                     2_000L,
                     "arc-contract:provider-throw",
@@ -166,7 +185,7 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
             evidence.providerAccepted shouldBe null
             evidence.balanceAfterMinor shouldBe 10_000L
             evidence.failureCode shouldBe "provider_threw"
-            verify(exactly = 1) { currency.depositPlayer(playerId, "vault", 20.0, "arc-contract:provider-throw") }
+            verify(exactly = 1) { currency.depositPlayer(playerId, "StoneSeller", 20.0, "arc-contract:provider-throw") }
         }
     }
 
@@ -194,13 +213,13 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
             }
             every { currency.getBalance(playerId) } returns 100.0
             every { currency.getAccountRedis(playerId) } returnsMany listOf(remote(100.0), failed)
-            every { currency.depositPlayer(playerId, "vault", 20.0, "arc-contract:confirmation-error") } returns
+            every { currency.depositPlayer(playerId, "StoneSeller", 20.0, "arc-contract:confirmation-error") } returns
                 EconomyResponse(20.0, 120.0, EconomyResponse.ResponseType.SUCCESS, null)
 
-            RedisEconomyContractPaymentGateway { api }.deposit(
+            sellerGateway(api, playerId).deposit(
                 playerId.toString(), 2_000L, "arc-contract:confirmation-error",
             ).providerAccepted shouldBe null
-            verify(exactly = 1) { currency.depositPlayer(playerId, "vault", 20.0, "arc-contract:confirmation-error") }
+            verify(exactly = 1) { currency.depositPlayer(playerId, "StoneSeller", 20.0, "arc-contract:confirmation-error") }
         }
     }
 
@@ -211,10 +230,10 @@ class RedisEconomyContractPaymentGatewayTest : StringSpec({
             val api = api(currency)
             every { currency.getBalance(playerId) } returns 100.0
             every { currency.getAccountRedis(playerId) } returnsMany listOf(remote(100.0), remote(100.0))
-            every { currency.depositPlayer(playerId, "vault", 20.0, "arc-contract:rejected") } returns
+            every { currency.depositPlayer(playerId, "StoneSeller", 20.0, "arc-contract:rejected") } returns
                 EconomyResponse(0.0, 100.0, EconomyResponse.ResponseType.FAILURE, "rejected")
 
-            RedisEconomyContractPaymentGateway { api }.deposit(
+            sellerGateway(api, playerId).deposit(
                 playerId.toString(),
                 2_000L,
                 "arc-contract:rejected",

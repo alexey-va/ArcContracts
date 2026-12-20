@@ -1,5 +1,6 @@
 package ru.arc.contracts
 
+import org.bukkit.Bukkit
 import org.bukkit.NamespacedKey
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
@@ -23,6 +24,9 @@ internal class ContractDeskStorage(
     var pending = false
     private var dirty = false
 
+    // isOnline() alone also succeeds for the previous Player after a fast reconnect.
+    fun currentSession(): Boolean = Bukkit.getPlayer(player.uniqueId) === player
+
     private fun hasNonEmptyCursor(): Boolean {
         val cursor = player.openInventory.cursor
         return !cursor.type.isAir && cursor.amount > 0
@@ -32,7 +36,7 @@ internal class ContractDeskStorage(
         ?.let(::decodeContractDeskItems) ?: List(ContractDeskLayout.DEPOSIT_CAPACITY) { null }
 
     override fun compareAndSet(expected: List<ItemStack?>, replacement: List<ItemStack?>): Boolean {
-        if (pending || !player.isOnline || replacement.any { item -> item != null &&
+        if (pending || !currentSession() || replacement.any { item -> item != null &&
                 expected.none { it?.isSimilar(item) == true } && !accepts(item) }) return false
         return replace(expected, replacement)
     }
@@ -54,7 +58,7 @@ internal class ContractDeskStorage(
     }
 
     fun returnItems() {
-        if (pending) return
+        if (pending || !currentSession()) return
         val before = snapshot()
         if (before.all { it == null }) return
         val remaining = before.map { item -> item?.let { player.inventory.addItem(it.clone()).values.firstOrNull() } }
@@ -63,7 +67,7 @@ internal class ContractDeskStorage(
     }
 
     fun prepare(itemKey: String, quantity: Int): PreparedContractInventory? {
-        if (!pending || !ContractOriginGate.canSubmit(player, group)) return null
+        if (!currentSession() || !pending || !ContractOriginGate.canSubmit(player, group)) return null
         val material = PaperContractItems.material(itemKey) ?: return null
         val before = snapshot()
         val after = before.map { it?.clone() }.toMutableList()
@@ -88,7 +92,7 @@ internal class ContractDeskStorage(
             override suspend fun removeExact(canRemove: () -> Boolean): ContractInventoryMutation = onBukkitMain {
                 when {
                     removed -> ContractInventoryMutation.Ambiguous
-                    !player.isOnline || !pending || !ContractOriginGate.canSubmit(player, group) ->
+                    !currentSession() || !pending || !ContractOriginGate.canSubmit(player, group) ->
                         ContractInventoryMutation.NotPerformed("desk_unavailable")
                     !canRemove() -> ContractInventoryMutation.NotPerformed("submission_expired")
                     !PaperContractItems.available(itemKey) -> ContractInventoryMutation.NotPerformed("item_provider_unavailable")
@@ -102,7 +106,7 @@ internal class ContractDeskStorage(
                 }
             }
             override suspend fun restoreExact(): ContractInventoryMutation = onBukkitMain {
-                if (!player.isOnline) return@onBukkitMain ContractInventoryMutation.NotPerformed("player_offline")
+                if (!currentSession()) return@onBukkitMain ContractInventoryMutation.NotPerformed("player_offline")
                 if (!removed) return@onBukkitMain if (snapshot() == before) ContractInventoryMutation.Confirmed
                     else ContractInventoryMutation.NotPerformed("escrow_not_removed")
                 if (hasNonEmptyCursor()) return@onBukkitMain ContractInventoryMutation.NotPerformed("cursor_not_empty")

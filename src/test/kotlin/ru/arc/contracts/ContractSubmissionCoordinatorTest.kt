@@ -1,9 +1,20 @@
 package ru.arc.contracts
 
+import dev.unnm3d.rediseconomy.api.RedisEconomyAPI
+import dev.unnm3d.rediseconomy.currency.Currency
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import io.mockk.verify
+import java.util.concurrent.CompletableFuture
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import net.milkbowl.vault.economy.EconomyResponse
+import ru.arc.paper.testing.MockBukkitTestRuntime
 
 class ContractSubmissionCoordinatorTest : StringSpec({
     val definition =
@@ -21,6 +32,53 @@ class ContractSubmissionCoordinatorTest : StringSpec({
             minSubmissionQuantity = 4,
             maxSubmissionQuantity = 32,
         )
+
+    "logout after durable escrow pays the original seller once and replay reads the same receipt" {
+        runTest {
+            MockBukkitTestRuntime.open().use { paper ->
+                val seller = paper.addPlayer("StoneSeller")
+                val id = seller.uniqueId
+                val identity = ContractSeller(id, seller.name)
+                val events = mutableListOf<String>()
+                val storage = FakePersistence(definition, events)
+                val inventory = FakePreparedInventory(definition.itemKey, 8, events)
+                val persistence = object : ContractSubmissionPersistence by storage {
+                    override suspend fun persistJournal(record: ContractSubmissionJournalRecord) {
+                        storage.persistJournal(record)
+                        if (record.status == ContractSubmissionJournalStatus.ITEMS_ESCROWED) seller.disconnect() shouldBe true
+                    }
+                }
+                val api = mockk<RedisEconomyAPI>()
+                val currency = mockk<Currency>()
+                every { api.defaultCurrency } returns currency
+                every { currency.getBalance(id) } returns 100.0
+                every { currency.getAccountRedis(id) } returnsMany
+                    listOf(100.0, 100.0, 120.0).map { CompletableFuture.completedFuture(it) }
+                every { currency.depositPlayer(id, "StoneSeller", 20.0, "arc-contract:escrow-logout") } answers {
+                    seller.isOnline shouldBe false
+                    EconomyResponse(20.0, 120.0, EconomyResponse.ResponseType.SUCCESS, null)
+                }
+                mockkStatic(RedisEconomyAPI::class)
+                try {
+                    every { RedisEconomyAPI.getAPI() } returns api
+                    val payment = requireNotNull(RedisEconomyContractPaymentGateway.prepare().gateway)
+                    val coordinator = ContractSubmissionCoordinator(persistence, FakeInventory(inventory), payment, tickingClock())
+                    val result = withContext(identity) {
+                        coordinator.submit(definition, "escrow-logout", id.toString(), 8)
+                    } as ContractSubmissionOutcome.Committed
+
+                    storage.journals.getValue("escrow-logout").status shouldBe ContractSubmissionJournalStatus.CONTRACT_COMMITTED
+                    coordinator.submit(definition, "escrow-logout", id.toString(), 8) shouldBe
+                        ContractSubmissionOutcome.Duplicate(result.receipt)
+                    verify(exactly = 1) { currency.depositPlayer(id, "StoneSeller", 20.0, "arc-contract:escrow-logout") }
+                    inventory.restoreCalls shouldBe 0
+                    events.count { it == "inventory:remove" } shouldBe 1
+                } finally {
+                    unmockkStatic(RedisEconomyAPI::class)
+                }
+            }
+        }
+    }
 
     "food orders reject generic inventory submission before escrow or payment" {
         runTest {

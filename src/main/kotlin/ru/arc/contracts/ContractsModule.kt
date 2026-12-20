@@ -153,7 +153,7 @@ object ContractsManager {
     private var journalScope: CoroutineScope? = null
     private var submissionScope: CoroutineScope? = null
     private var submissionCoordinator: ContractSubmissionCoordinator? = null
-    private val submissionsInFlight = ConcurrentHashMap.newKeySet<UUID>()
+    private var submissionsInFlight = ConcurrentHashMap.newKeySet<UUID>()
     private var seasonScope: CoroutineScope? = null
     private var seasonRepositoryScope: CoroutineScope? = null
     private var seasonStateRepo: CachedRepository<SeasonRuntimeState>? = null
@@ -403,7 +403,8 @@ object ContractsManager {
         journalScope = null
         submissionScope = null
         submissionCoordinator = null
-        submissionsInFlight.clear()
+        // A cancelled worker may still release its lock after the next generation starts.
+        submissionsInFlight = ConcurrentHashMap.newKeySet<UUID>()
         seasonScope = null
         seasonRepositoryScope = null
         seasonStateRepo = null
@@ -703,21 +704,22 @@ object ContractsManager {
             return result.apply { complete(ContractSubmissionOutcome.Unavailable(submissionId)) }
         }
         val policy = ContractRankPolicyResolver.resolve(player)
-        if (!submissionsInFlight.add(playerId)) {
+        val inFlight = submissionsInFlight
+        if (!inFlight.add(playerId)) {
             return result.apply {
                 complete(ContractSubmissionOutcome.Rejected(SubmissionRejection.SUBMISSION_IN_PROGRESS))
             }
         }
         val definition = definitionAt(quote.contractId, System.currentTimeMillis())
             ?: return result.apply {
-                submissionsInFlight.remove(playerId)
+                inFlight.remove(playerId)
                 complete(ContractSubmissionOutcome.Rejected(SubmissionRejection.INVALID_REQUEST))
             }
         if (!ContractOriginGate.canSubmit(player, definition.group)) {
-            submissionsInFlight.remove(playerId)
+            inFlight.remove(playerId)
             return result.apply { complete(ContractSubmissionOutcome.Rejected(SubmissionRejection.INVALID_REQUEST)) }
         }
-        currentScope.launch {
+        currentScope.launch(ContractSeller(playerId, player.name)) {
             try {
                 val outcome =
                     currentMutex.withLock {
@@ -768,7 +770,7 @@ object ContractsManager {
                 ContractsRuntime.logError("Contract submission {} stopped unexpectedly", submissionId, failure)
                 result.complete(ContractSubmissionOutcome.ManualReview(submissionId))
             } finally {
-                submissionsInFlight.remove(playerId)
+                inFlight.remove(playerId)
                 publishMetrics()
             }
         }

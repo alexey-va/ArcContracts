@@ -2,6 +2,7 @@ package ru.arc.contracts
 
 import dev.unnm3d.rediseconomy.api.RedisEconomyAPI
 import net.milkbowl.vault.economy.EconomyResponse
+import org.bukkit.Bukkit
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.UUID
@@ -36,6 +37,8 @@ class RedisEconomySeasonMoneyGateway(
             ?: return SeasonMoneyEvidence(false, false, null, "invalid_player_id")
         val currency = apiProvider()?.defaultCurrency
             ?: return SeasonMoneyEvidence(false, false, null, "provider_unavailable")
+        val accountName = onBukkitMain { Bukkit.getPlayer(uuid)?.name }
+            ?: return SeasonMoneyEvidence(false, false, null, "player_name_unavailable")
         val before = runCatching { currency.getBalance(uuid).toExactMinor() }.getOrNull()
             ?: return SeasonMoneyEvidence(false, false, null, "provider_balance_unavailable")
         if (before != expectedBalanceBeforeMinor) {
@@ -47,7 +50,7 @@ class RedisEconomySeasonMoneyGateway(
         val amount = BigDecimal.valueOf(amountMinor, 2).toDouble()
         val response: EconomyResponse =
             try {
-                currency.withdrawPlayer(uuid, currency.currencyName, amount, reason)
+                currency.withdrawPlayer(uuid, accountName, amount, reason)
             } catch (_: Throwable) {
                 return SeasonMoneyEvidence(
                     providerAccepted = null,

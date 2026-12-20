@@ -8,11 +8,51 @@ import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import kotlinx.coroutines.test.runTest
 import org.bukkit.Material
+import org.mockbukkit.mockbukkit.entity.PlayerMock
 import org.bukkit.inventory.ItemStack
 import ru.arc.paper.playerstate.PaperPlayerDataPersistence
 import ru.arc.paper.testing.MockBukkitTestRuntime
 
 class ContractDeskStorageTest : StringSpec({
+    "a replacement session with the same UUID cannot authorize old desk removal or restore" {
+        runTest {
+            MockBukkitTestRuntime.open().use { runtime ->
+                mockkObject(ContractOriginGate)
+                try {
+                    for (alreadyEscrowed in listOf(false, true)) {
+                        val player = runtime.server.addPlayer()
+                        every { ContractOriginGate.canSubmit(player, "forge_orders") } returns true
+                        var saves = 0
+                        val storage = ContractDeskStorage(player, "forge_orders", { true }, PaperPlayerDataPersistence { saves++ })
+                        val offered = storage.snapshot().toMutableList().also { it[0] = ItemStack(Material.RAW_IRON, 5) }
+                        storage.compareAndSet(storage.snapshot(), offered) shouldBe true
+                        storage.pending = true
+                        val prepared = storage.prepare("minecraft:raw_iron", 5)!!
+                        if (alreadyEscrowed) prepared.removeExact() shouldBe ContractInventoryMutation.Confirmed
+                        val snapshot = storage.snapshot()
+                        val savesBefore = saves
+                        val replacement = PlayerMock(runtime.server, player.name, player.uniqueId)
+                        player.persistentDataContainer.copyTo(replacement.persistentDataContainer, true)
+                        player.disconnect() shouldBe true
+                        runtime.server.addPlayer(replacement)
+                        // Paper also reports the old object online when its UUID is connected again.
+                        player.isOnline shouldBe true
+                        val mutation = if (alreadyEscrowed) prepared.restoreExact() else prepared.removeExact()
+                        (mutation is ContractInventoryMutation.NotPerformed) shouldBe true
+                        storage.snapshot() shouldBe snapshot
+                        storage.pending = false
+                        storage.returnItems()
+                        storage.snapshot() shouldBe snapshot
+                        saves shouldBe savesBefore
+                        ContractDeskStorage(replacement, "forge_orders", { true }).snapshot() shouldBe snapshot
+                    }
+                } finally {
+                    unmockkObject(ContractOriginGate)
+                }
+            }
+        }
+    }
+
     "staging persists with native slots, survives reopening and returns exact species on close" {
         MockBukkitTestRuntime.open().use { runtime ->
             val player = runtime.server.addPlayer()

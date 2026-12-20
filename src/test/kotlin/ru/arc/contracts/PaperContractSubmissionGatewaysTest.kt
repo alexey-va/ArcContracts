@@ -244,16 +244,38 @@ class PaperContractSubmissionGatewaysTest : StringSpec({
         PaperContractItems.countMatching(player, "slimefun:raw_iron") shouldBe 0
     }
 
+    "season operations without an active player never send a currency or a blank name to RedisEconomy" {
+        runTest {
+            val player = paper.addPlayer("LeftTheDungeon")
+            val playerId = player.uniqueId
+            val currency = mockk<Currency>()
+            val api = mockk<RedisEconomyAPI>()
+            every { api.defaultCurrency } returns currency
+            every { currency.getBalance(playerId) } returns 100.0
+            every { currency.getAccountRedis(playerId) } returns java.util.concurrent.CompletableFuture.completedFuture(100.0)
+
+            player.disconnect() shouldBe true
+            RedisEconomySeasonMoneyGateway { api }.withdraw(
+                playerId.toString(), 1_000L, "arc-season:dungeon_entry:action-pass-1", 10_000L,
+            ) shouldBe SeasonMoneyEvidence(false, false, null, "player_name_unavailable")
+            RedisEconomyContractPaymentGateway { api }.deposit(
+                playerId.toString(), 1_000L, "arc-season:dungeon_reward:action-pass-1",
+            ) shouldBe ContractPaymentEvidence(false, 10_000L, "player_name_unavailable")
+            verify(exactly = 0) { currency.withdrawPlayer(any<java.util.UUID>(), any(), any(), any()) }
+            verify(exactly = 0) { currency.depositPlayer(any<java.util.UUID>(), any(), any(), any()) }
+        }
+    }
+
     "withdraws an exact season burn with the RedisEconomy reason API" {
         runTest {
-            val playerId = java.util.UUID.fromString("11111111-1111-1111-1111-111111111111")
+            val playerId = paper.addPlayer("CaveExplorer").uniqueId
             val currency = mockk<Currency>()
             val api = mockk<RedisEconomyAPI>()
             every { api.defaultCurrency } returns currency
             every { currency.currencyName } returns "vault"
             every { currency.transactionTax } returns 0.0
             every { currency.getBalance(playerId) } returnsMany listOf(100.0, 90.0)
-            every { currency.withdrawPlayer(playerId, "vault", 10.0, "arc-season:dungeon_entry:action-pass-1") } returns
+            every { currency.withdrawPlayer(playerId, "CaveExplorer", 10.0, "arc-season:dungeon_entry:action-pass-1") } returns
                 EconomyResponse(10.0, 90.0, EconomyResponse.ResponseType.SUCCESS, null)
 
             RedisEconomySeasonMoneyGateway { api }.withdraw(
@@ -263,14 +285,14 @@ class PaperContractSubmissionGatewaysTest : StringSpec({
                 10_000L,
             ) shouldBe SeasonMoneyEvidence(true, true, 9_000L)
             verify(exactly = 1) {
-                currency.withdrawPlayer(playerId, "vault", 10.0, "arc-season:dungeon_entry:action-pass-1")
+                currency.withdrawPlayer(playerId, "CaveExplorer", 10.0, "arc-season:dungeon_entry:action-pass-1")
             }
         }
     }
 
     "skips the season provider call when tax or balance changed" {
         runTest {
-            val playerId = java.util.UUID.fromString("11111111-1111-1111-1111-111111111111")
+            val playerId = paper.addPlayer("CaveExplorer").uniqueId
             val currency = mockk<Currency>()
             val api = mockk<RedisEconomyAPI>()
             every { api.defaultCurrency } returns currency
