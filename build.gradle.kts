@@ -76,16 +76,16 @@ val contractCrashFixtureJar = tasks.register<Jar>("contractCrashFixtureJar") {
 
 dependencies {
     implementation(kotlin("stdlib"))
-    implementation("ru.ruscrafting.arc:arc-core:2.7.105")
-    implementation("ru.ruscrafting.arc:arc-core-logging:2.7.105")
-    implementation("ru.ruscrafting.arc:arc-core-menu:2.7.105")
-    implementation("ru.ruscrafting.arc:arc-core-paper:2.7.105")
-    implementation("ru.ruscrafting.arc:arc-core-paper-menu:2.7.105")
-    implementation("ru.ruscrafting.arc:arc-core-redis:2.7.105")
+    implementation("ru.ruscrafting.arc:arc-core:2.7.110")
+    implementation("ru.ruscrafting.arc:arc-core-logging:2.7.110")
+    implementation("ru.ruscrafting.arc:arc-core-menu:2.7.110")
+    implementation("ru.ruscrafting.arc:arc-core-paper:2.7.110")
+    implementation("ru.ruscrafting.arc:arc-core-paper-menu:2.7.110")
+    implementation("ru.ruscrafting.arc:arc-core-redis:2.7.110")
 
     compileOnly(project(":arc-contracts-api"))
-    compileOnly("ru.ruscrafting.arc:arc-core-metrics:2.7.105")
-    compileOnly("ru.ruscrafting.arc:arc-core-paper-api:2.7.105")
+    compileOnly("ru.ruscrafting.arc:arc-core-metrics:2.7.110")
+    compileOnly("ru.ruscrafting.arc:arc-core-paper-api:2.7.110")
     compileOnly("io.papermc.paper:paper-api:26.1.2.build.+")
     compileOnly("net.citizensnpcs:citizens-main:2.0.42-SNAPSHOT") {
         exclude(group = "*", module = "*")
@@ -101,9 +101,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-jdk8:1.10.2")
 
     testImplementation(project(":arc-contracts-api"))
-    testImplementation("ru.ruscrafting.arc:arc-core-paper-testing:2.7.105")
-    testImplementation("ru.ruscrafting.arc:arc-core-paper-api:2.7.105")
-    testRuntimeOnly("ru.ruscrafting.arc:arc-core-metrics:2.7.105")
+    testImplementation("ru.ruscrafting.arc:arc-core-paper-testing:2.7.110")
+    testImplementation("ru.ruscrafting.arc:arc-core-paper-api:2.7.110")
+    testRuntimeOnly("ru.ruscrafting.arc:arc-core-metrics:2.7.110")
     testImplementation(platform("org.junit:junit-bom:6.0.3"))
     testImplementation("org.junit.jupiter:junit-jupiter-api")
     testImplementation("io.kotest:kotest-runner-junit5:6.0.7")
@@ -127,9 +127,11 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine")
+    // Paper 26.3 supplies Log4j API 2.26.0 in the test runtime.
+    testRuntimeOnly("org.apache.logging.log4j:log4j-core:2.26.0")
 
     "integrationTestImplementation"(sourceSets.test.get().output)
-    "integrationTestImplementation"("ru.ruscrafting.arc:arc-core-integration-testing:2.7.105")
+    "integrationTestImplementation"("ru.ruscrafting.arc:arc-core-integration-testing:2.7.110")
     configurations["integrationTestImplementation"].extendsFrom(configurations["testImplementation"])
     configurations["integrationTestRuntimeOnly"].extendsFrom(configurations["testRuntimeOnly"])
 
