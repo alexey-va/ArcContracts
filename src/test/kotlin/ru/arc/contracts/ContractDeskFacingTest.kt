@@ -1,0 +1,93 @@
+package ru.arc.contracts
+
+import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import org.bukkit.Location
+import org.bukkit.entity.Display
+import org.bukkit.entity.Player
+import org.junit.jupiter.api.Test
+import ru.arc.paper.display.PacketDisplayAudienceGroup
+import ru.arc.paper.display.PacketTextDisplay
+import ru.arc.paper.display.PaperPacketDisplays
+import ru.arc.paper.display.PaperVisualAudience
+import ru.arc.paper.display.VisualDetail
+import java.util.UUID
+
+class ContractDeskFacingTest {
+    @Test
+    fun `each visitor locks a heading on first sight and a later arrival starts from its own position`() {
+        val carrier = mockk<Player>()
+        val location = Location(null, 0.0, 60.0, 0.0, 13f, 27f)
+        every { carrier.location } answers { location.clone() }
+        every { carrier.x } returns 0.0
+        every { carrier.z } returns 0.0
+        every { carrier.y } returns 60.0
+        every { carrier.height } returns 1.8
+        fun player(n: Long, x: Double, z: Double) = mockk<Player>().also {
+            every { it.uniqueId } returns UUID(0, n)
+            every { it.x } returns x
+            every { it.z } returns z
+        }
+        val alice = player(1, 4.0, 0.0)
+        val bob = player(2, -4.0, 0.0)
+        val claire = player(3, 5.0, 0.0)
+        val gates = mutableListOf<(Player) -> Boolean>()
+        val groups = mutableListOf<PacketDisplayAudienceGroup>()
+        val layers = mutableListOf<Pair<Location, PacketTextDisplay>>()
+        val renderer = mockk<PaperPacketDisplays>()
+        every { renderer.createAudienceGroup(capture(gates)) } answers {
+            mockk<PacketDisplayAudienceGroup>(relaxUnitFun = true).also { groups.add(it) }
+        }
+        every { renderer.spawnText(any(), any()) } answers {
+            mockk<PacketTextDisplay>(relaxUnitFun = true).also { layers.add(firstArg<Location>().clone() to it) }
+        }
+        val sight = mockk<PaperVisualAudience>()
+        every { sight.detail(any(), any(), any()) } returns VisualDetail.HIDDEN
+        val desk = RequestDesk(renderer, carrier, sight)
+        desk.facing(alice, 2.0, -4.0) shouldBe null
+        groups.size shouldBe 0
+        every { sight.detail(any(), any(), any()) } returns VisualDetail.FULL
+
+        fun pages(vararg players: Player) = players.groupBy { requireNotNull(desk.facing(it, it.x, it.z)) }
+            .mapValues { (_, viewers) -> mapOf(emptyList<String>() to viewers.associate { it.uniqueId to "Привет!" }) }
+        desk.reconcile(pages(alice, bob, claire), 20) shouldBe setOf(alice.uniqueId, bob.uniqueId, claire.uniqueId)
+        groups.size shouldBe 2
+        layers.map { it.first.yaw }.toSet() shouldBe setOf(-90f, 90f)
+        layers.forEach { (at, display) ->
+            at.pitch shouldBe 0f
+            verify(exactly = 1) { display.billboard = Display.Billboard.FIXED }
+        }
+        gates.map { it(alice) } shouldBe listOf(true, false)
+        gates.map { it(bob) } shouldBe listOf(false, true)
+        gates.map { it(claire) } shouldBe listOf(true, false)
+
+        val layerCount = layers.size
+        location.yaw = -167f
+        every { alice.z } returns 2.0
+        desk.reconcile(pages(alice, bob), 23)
+        desk.visit(alice.uniqueId)?.firstSweep shouldBe 20L
+        desk.visit(alice.uniqueId)?.yaw shouldBe -90f
+        desk.visit(claire.uniqueId) shouldBe null
+        gates.none { it(claire) } shouldBe true
+        layers.size shouldBe layerCount
+        groups.size shouldBe 2
+
+        // The player crosses behind the old sheet. It must disappear before a fresh one is admitted.
+        every { alice.x } returns 0.0
+        desk.facing(alice, alice.x, alice.z) shouldBe null
+        gates.none { it(alice) } shouldBe true
+        desk.reconcile(pages(bob), 24)
+        desk.visit(alice.uniqueId) shouldBe null
+        verify(exactly = 1) { groups[0].close() }
+        desk.reconcile(pages(bob, alice), 25)
+        desk.visit(alice.uniqueId)?.yaw shouldBe 0f
+        desk.visit(alice.uniqueId)?.firstSweep shouldBe 25L
+        desk.visit(bob.uniqueId)?.firstSweep shouldBe 20L
+        desk.close()
+        desk.visit(alice.uniqueId) shouldBe null
+        groups.forEach { group -> verify(exactly = 1) { group.close() } }
+        layers.forEach { (_, display) -> verify(exactly = 1) { display.remove() } }
+    }
+}

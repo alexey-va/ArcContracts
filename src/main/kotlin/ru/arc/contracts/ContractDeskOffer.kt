@@ -74,7 +74,7 @@ internal fun requestCard(
         }
         val order = round * 2 + part - if (offersFirst) 0 else 1
         if (matchesHand) return DeskCard(heldRequest(order, supplied), hand, true)
-        return DeskCard(requestVerb(order), keys.elementAt((order % keys.size).toInt()))
+        return DeskCard(requestVerb(group, order), keys.elementAt((order % keys.size).toInt()))
     }
 
     var supplied = false

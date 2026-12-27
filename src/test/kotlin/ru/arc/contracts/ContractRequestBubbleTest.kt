@@ -39,6 +39,7 @@ class ContractRequestBubbleTest {
     private val coal = listOf("minecraft:coal")
     private val iron = listOf("minecraft:raw_iron")
     private val speech = emptyList<String>()
+    private val sheetParts = 4
 
     @Test
     fun `Mateo and player NPCs qualify and all villager layers ride at the current height`() {
@@ -58,7 +59,7 @@ class ContractRequestBubbleTest {
             request.setPages(page) { sample } shouldBe setOf(alex)
             every { mateo.height } returns 1.5
             request.setPages(page) { error("same model") }
-            (labels + icons).size shouldBe 6
+            (labels + icons).size shouldBe sheetParts + 2
             for (part in labels + icons) verify(exactly = 1) {
                 part.audienceGroup = audience
                 part.attachTo(mateo, Vector(0.0, 1.95, 0.0))
@@ -74,8 +75,8 @@ class ContractRequestBubbleTest {
     @Test
     fun `one fixed sheet rides the NPC and centres the verb and model together`() {
         with(Stage()) {
-            bubble.setPages(mapOf(coal to mapOf(alex to "Я покупаю"))) { sample } shouldBe setOf(alex)
-            text.map { (it as TextComponent).content() } shouldBe listOf(" ", " ", " ", "▼", "Я покупаю")
+            bubble.setPages(mapOf(coal to mapOf(alex to "Кузнице бы"))) { sample } shouldBe setOf(alex)
+            text.map { (it as TextComponent).content() } shouldBe listOf(" ", " ", " ", "▼", "Кузнице бы")
             anchor.pitch shouldBe -22f
             verify(exactly = 0) { carrier.location }
             for (part in labels + icons) verify(exactly = 1) {
@@ -83,30 +84,33 @@ class ContractRequestBubbleTest {
                 part.billboard = Display.Billboard.FIXED
                 part.attachTo(carrier)
             }
-            val (cap, sides, middle, tail, title) = transforms
+            val (rim, face, sides, tail) = transforms
+            val title = transforms.last()
             val icon = icons.single()
             val width = checkNotNull(DialogTextLayout.naturalWidth(text.last()))
-            width shouldBe 62
-            (text.last() as TextComponent).hasDecoration(TextDecoration.BOLD) shouldBe true
+            width shouldBe 59
             val left = title.translation.x + title.scale.x / 80 - width * title.scale.x / 80
             val centreY = title.translation.y + title.scale.y * 5.5f / 40
             verify {
                 icon.itemDisplayTransform = ItemDisplay.ItemDisplayTransform.GUI
                 icon.transformation = match {
                     abs(it.translation.x + it.scale.x / 2 + left) < .001f && abs(it.translation.y - centreY) < .001f &&
-                        it.scale.x in 0.82f..0.90f && it.scale.y == it.scale.x && it.translation.z > it.scale.z / 2 &&
+                        it.scale.x in 0.70f..0.76f && it.scale.y == it.scale.x && it.translation.z > it.scale.z / 2 &&
                         it.rightRotation.y == 1f
                 }
             }
-            // Vanilla 26.3 gives a space a 5 × 10 px backdrop. The three overlapping planes form two steps.
-            (cap.scale.x < middle.scale.x && middle.scale.x < sides.scale.x) shouldBe true
-            (cap.translation.y < middle.translation.y && middle.translation.y < sides.translation.y) shouldBe true
-            (cap.translation.y + cap.scale.y / 4 > middle.translation.y + middle.scale.y / 4) shouldBe true
-            (sides.translation.y + sides.scale.y / 4 < middle.translation.y + middle.scale.y / 4) shouldBe true
-            (tail.translation.y + tail.scale.y * 9 / 40 > cap.translation.y) shouldBe true
-            (tail.translation.x + tail.scale.x / 80) shouldBe 0f
-            transforms.map { it.translation.z }.distinct().size shouldBe 5
-            labels.take(3).forEach { verify { it.backgroundColor = Color.fromARGB(255, 224, 242, 241) } }
+            // A vanilla space has a 5 × 10 px backdrop. The inset is equal on all four sides.
+            val inset = (rim.scale.x - sides.scale.x) / 16
+            (inset in 0.04f..0.05f) shouldBe true
+            (abs((rim.scale.y - face.scale.y) / 8 - inset) < .001f) shouldBe true
+            (face.scale.x < sides.scale.x && face.scale.y > sides.scale.y) shouldBe true
+            (tail.translation.z > rim.translation.z && tail.translation.z < face.translation.z) shouldBe true
+            (tail.translation.y + tail.scale.y * 9 / 40 > face.translation.y) shouldBe true
+            (tail.translation.y + tail.scale.y * 3 / 40 < rim.translation.y) shouldBe true
+            transforms.map { it.translation.z }.distinct().size shouldBe sheetParts + 1
+            verify { labels[0].backgroundColor = Color.fromRGB(0x452C2C) }
+            labels.slice(1..2).forEach { verify { it.backgroundColor = Color.fromRGB(0xFFEBC3) } }
+            verify { labels[3].isShadowed = true }
             labels.takeLast(2).forEach { verify { it.backgroundColor = Color.fromARGB(0) } }
             bubble.close()
             for (part in labels + icons) verify(exactly = 1) { part.remove() }
@@ -124,10 +128,10 @@ class ContractRequestBubbleTest {
             )
             bubble.setPages(pages) { sample } shouldBe setOf(alex, mira, ben, lee)
             bubble.icons shouldBe 2
-            labels.size shouldBe 7
-            val (buy, seek, greet) = labels.drop(4)
+            labels.size shouldBe sheetParts + 3
+            val (buy, seek, greet) = labels.drop(sheetParts)
             val (first, second) = icons
-            for (part in labels.drop(4) + icons) verify(exactly = 1) { part.isVisibleByDefault = false }
+            for (part in labels.drop(sheetParts) + icons) verify(exactly = 1) { part.isVisibleByDefault = false }
             verifyOrder {
                 buy.isVisibleByDefault = false
                 buy.showTo(alex)
@@ -166,9 +170,9 @@ class ContractRequestBubbleTest {
             verify(exactly = 1) { icon.remove() }
             verify(exactly = 1) { title.transformation = match { abs(it.translation.x + it.scale.x / 80) < .001f } }
             bubble.icons shouldBe 0
-            labels.size shouldBe 5
+            labels.size shouldBe sheetParts + 1
             icons.size shouldBe 1
-            for (part in labels.take(4)) verify { part wasNot Called }
+            for (part in labels.take(sheetParts)) verify { part wasNot Called }
         }
     }
 
@@ -181,14 +185,14 @@ class ContractRequestBubbleTest {
             bubble.setPages(mapOf(coal to mapOf(alex to "Куплю"), iron to mapOf(mira to "Ищу"))) {
                 if (it == coal.single()) sample else ore
             }
-            val (first, second) = labels.drop(4)
+            val (first, second) = labels.drop(sheetParts)
             val (a, b) = icons
             for (part in labels + icons) clearMocks(part, answers = false)
             bubble.setPages(mapOf(iron to mapOf(alex to "Ищу"), gold to mapOf(mira to "Мне бы"))) {
                 it shouldBe gold.single()
                 nugget
             }
-            labels.size shouldBe 6
+            labels.size shouldBe sheetParts + 2
             icons.size shouldBe 2
             verify(exactly = 1) {
                 first.text(match { (it as TextComponent).content() == "Ищу" })
@@ -219,7 +223,7 @@ class ContractRequestBubbleTest {
                 error("same model")
             }
             val second = labels.last()
-            labels.size shouldBe 6
+            labels.size shouldBe sheetParts + 2
             icons.size shouldBe 1
             verify(exactly = 1) {
                 first.text(match { (it as TextComponent).content() == "Эй, Алекс!" })
@@ -234,11 +238,11 @@ class ContractRequestBubbleTest {
     @Test
     fun `shared content survives audience changes but a new viewer never receives an old nickname`() {
         with(Stage()) {
-            val line = "Есть дельце!"
-            val first = mutableMapOf(alex to "Эй, GrocerMC!", mira to line, ben to line)
+            val line = "Чей тут ящик?"
+            val first = mutableMapOf(alex to "Привет, GrocerMC!", mira to line, ben to line)
             val pages = { buyer: UUID -> mapOf(speech to first, coal to mapOf(buyer to "Куплю")) }
             bubble.setPages(pages(lee)) { sample }
-            val (private, shared) = labels.drop(4)
+            val (private, shared) = labels.drop(sheetParts)
             val item = icons.single()
             first.remove(ben)
             first[lee] = line
@@ -249,7 +253,7 @@ class ContractRequestBubbleTest {
             first.remove(alex)
             first[bob] = "Эй, Боб!"
             bubble.setPages(pages(ben)) { error("same model") }
-            labels.size shouldBe 8
+            labels.size shouldBe sheetParts + 4
             verify(exactly = 1) { private.remove() }
             verify(exactly = 0) { private.showTo(bob); private.text(any()); shared.remove(); item.remove() }
             verifyOrder { labels.last().isVisibleByDefault = false; labels.last().showTo(bob) }
@@ -259,14 +263,14 @@ class ContractRequestBubbleTest {
     @Test
     fun `unavailable previews omit just those viewers retry and never turn a missing item into speech`() {
         with(Stage()) {
-            val pages = mapOf(coal to mapOf(alex to "Куплю"), speech to mapOf(mira to "Есть дельце!"))
+            val pages = mapOf(coal to mapOf(alex to "Куплю"), speech to mapOf(mira to "Чей тут ящик?"))
             bubble.setPages(pages) { null } shouldBe setOf(mira)
             bubble.icons shouldBe 0
-            labels.size shouldBe 5
+            labels.size shouldBe sheetParts + 1
             verify(exactly = 0) { labels.last().showTo(alex) }
             bubble.setPages(pages) { sample } shouldBe setOf(alex, mira)
             bubble.icons shouldBe 1
-            labels.size shouldBe 6
+            labels.size shouldBe sheetParts + 2
             val absent = mapOf(iron to mapOf(ben to "Ищу"))
             bubble.setPages(absent) { null } shouldBe emptySet()
             bubble.icons shouldBe 0
@@ -280,49 +284,57 @@ class ContractRequestBubbleTest {
     fun `narrow lowercase strokes stay open without changing the model or the sheet`() {
         with(Stage()) {
             val page = { phrase: String -> mapOf(coal to mapOf(alex to phrase)) }
-            bubble.setPages(page("Ищу")) { sample }
+            bubble.setPages(page("Ещё ищу")) { sample }
             val heading = text.last() as TextComponent
-            heading.content() shouldBe "Ищу"
+            heading.content() shouldBe "Ещё ищу"
             heading.hasDecoration(TextDecoration.BOLD) shouldBe false
             val width = checkNotNull(DialogTextLayout.naturalWidth(heading))
             val pose = transforms.last()
-            (abs(width * pose.scale.x - 70.4f) < .001f) shouldBe true
-            pose.scale.y shouldBe 2.7f
+            (abs(width * pose.scale.x - 71.2f) < .001f) shouldBe true
+            (pose.scale.y / pose.scale.x in 1.0f..1.25f) shouldBe true
             val icon = icons.single()
-            clearMocks(icon, *labels.take(4).toTypedArray(), answers = false)
-            for (phrase in listOf("Куплю", "Вижу", "Я покупаю", "Ищу")) {
+            clearMocks(icon, *labels.take(sheetParts).toTypedArray(), answers = false)
+            for (phrase in listOf("Куплю", "Возьму", "Как раз ищу", "Ещё ищу")) {
                 bubble.setPages(page(phrase)) { error("same item") }
             }
             transforms.last().scale shouldBe pose.scale
             transforms.last().translation shouldBe pose.translation
-            for (part in labels.take(4) + icon) verify { part wasNot Called }
+            for (part in labels.take(sheetParts) + icon) verify { part wasNot Called }
         }
     }
 
     @Test
-    fun `the ordinary font is limited to lines with thin counters in vanilla lowercase glyphs`() {
-        with(Stage()) {
-            val regular = listOf("Тебя на фарш?", "Ещё партия?", "Жду жару!", "Есть фарт?", "Выручишь?")
-            val bold = listOf("Жопу подковать?", "Щука есть?", "Эй, GrocerMC!", "Куплю")
-            val phrases = regular + bold
+    fun `every desk phrase is shown verbatim with open counters and near-square glyphs`() {
+        val groups = listOf("forge_orders", "bank_orders", "guild_orders", "food_orders", "custom")
+        for (inline in listOf(false, true)) with(Stage()) {
+            val phrases = buildSet {
+                for (group in groups) for (supplied in listOf(true, false)) for (i in 0L..8L) {
+                    if (inline) {
+                        add(requestVerb(group, i))
+                        add(heldRequest(i, supplied))
+                    } else add(deskAside(group, supplied, i, "GrocerMC", 0))
+                }
+            }.toList()
             val viewers = phrases.mapIndexed { i, line -> UUID(0, i.toLong()) to line }.toMap()
-            bubble.setPages(mapOf(speech to viewers)) { error("speech has no model") }
-            text.drop(4).map { (it as TextComponent).content() } shouldBe phrases
-            text.drop(4).forEachIndexed { index, label ->
-                label.hasDecoration(TextDecoration.BOLD) shouldBe (phrases[index] in bold)
+            bubble.setPages(mapOf((if (inline) coal else speech) to viewers)) { sample }
+            text.drop(sheetParts).map { (it as TextComponent).content() } shouldBe phrases
+            text.drop(sheetParts).forEachIndexed { index, label ->
+                label.hasDecoration(TextDecoration.BOLD) shouldBe false
                 val width = checkNotNull(DialogTextLayout.naturalWidth(label))
-                val pose = transforms[4 + index]
-                (width * pose.scale.x <= 108.001f) shouldBe true
-                (abs(pose.translation.x + pose.scale.x / 80) < .001f) shouldBe true
+                val pose = transforms[sheetParts + index]
+                val span = if (inline) 71.2f else 108f
+                (abs(width * pose.scale.x - span) < .001f) shouldBe true
+                (pose.scale.y / pose.scale.x in 1.0f..1.38f) shouldBe true
+                (pose.scale.x >= 1f) shouldBe true
             }
         }
     }
 
     @Test
-    fun `both width budgets enforce a single literal bold line`() {
+    fun `both width budgets enforce a single literal line`() {
         with(Stage()) {
             val edge = "Щ".repeat(12)
-            DialogTextLayout.naturalWidth(Component.text(edge).decorate(TextDecoration.BOLD)) shouldBe 120
+            DialogTextLayout.naturalWidth(Component.text(edge)) shouldBe ContractRequestBubble.MAX_LINE_WIDTH
             fun offer(keys: List<String>, line: String) = bubble.setPages(mapOf(keys to mapOf(alex to line))) { sample }
             offer(speech, edge)
             val label = labels.last()
@@ -331,7 +343,7 @@ class ContractRequestBubbleTest {
                 offer(speech, invalid)
                 offer(speech, edge)
             }
-            verify(exactly = 4) { label.text(match { (it as TextComponent).content() == "Подходи!" }) }
+            verify(exactly = 4) { label.text(match { (it as TextComponent).content() == "Здравствуй!" }) }
             offer(coal, "Неси сюда")
             offer(coal, "Щ".repeat(8))
             verify { label.text(match { (it as TextComponent).content() == "Неси сюда" }) }
@@ -347,14 +359,14 @@ class ContractRequestBubbleTest {
             }
             repeat(80) { refresh(if (it % 2 == 0) ben else lee) }
             icons.size shouldBe 1
-            labels.size shouldBe 6
+            labels.size shouldBe sheetParts + 2
             for (n in 10L..48L) refresh(UUID(0, n))
             icons.size shouldBe 2
-            labels.size shouldBe 7
-            val stable = labels[5]
+            labels.size shouldBe sheetParts + 3
+            val stable = labels[sheetParts + 1]
             verify(exactly = 1) { stable.showTo(mira) }
-            for (part in labels.take(4) + stable) verify(exactly = 0) { part.remove() }
-            for (part in listOf(labels[4], icons.first())) verify(exactly = 1) { part.remove() }
+            for (part in labels.take(sheetParts) + stable) verify(exactly = 0) { part.remove() }
+            for (part in listOf(labels[sheetParts], icons.first())) verify(exactly = 1) { part.remove() }
         }
     }
 
@@ -368,7 +380,7 @@ class ContractRequestBubbleTest {
                     if (it == coal.single()) sample else second
                 }
             }
-            labels.size shouldBe 6
+            labels.size shouldBe sheetParts + 2
             icons.size shouldBe 1
             bubble.icons shouldBe 0
             bubble.close()
@@ -389,7 +401,7 @@ class ContractRequestBubbleTest {
             bubble.setPages(page) { sample }
             bubble.close()
             bubble.setPages(page) { error("closed") } shouldBe emptySet()
-            labels.size shouldBe 10
+            labels.size shouldBe 2 * (sheetParts + 1)
             for (part in labels + icons) verify(exactly = 1) { part.remove() }
         }
     }

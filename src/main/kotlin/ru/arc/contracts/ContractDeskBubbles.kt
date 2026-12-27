@@ -15,11 +15,14 @@ import ru.arc.paper.display.VisualDetail
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.logging.Level
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val RANGE = 24.0
 private const val SWEEPS_PER_LINE = 3L
+private typealias PendingPages = MutableMap<List<String>, MutableMap<UUID, String>>
 private val CLOSE_VIEW_COSINE_SQUARED = cos(Math.toRadians(55.0)).let { it * it }
 
 internal data class DeskBubbleStatus(
@@ -39,12 +42,12 @@ internal fun deskActor(npc: NPC?): LivingEntity? {
     }
 }
 
-/** Face the ArcRanks quest arrival side. The actor can turn or face a workstation behind the counter. */
-internal fun deskFacing(npcId: Int, fallback: Float): Float = when (npcId) {
-    350 -> 60.923325f // Forge reception
-    367 -> -90f // Bank opens to the east
-    390, 439 -> 90f // Guild and restaurant guests approach from the west
-    else -> fallback
+/** Minecraft yaw points south at zero. Share a sheet only for identical packet angles. */
+internal fun deskFacing(dx: Double, dz: Double): Float? {
+    if (!dx.isFinite() || !dz.isFinite() || dx * dx + dz * dz < 1e-8) return null
+    val degreesPerStep = 360f / 256
+    val degrees = Math.toDegrees(atan2(-dx, dz))
+    return (degrees / degreesPerStep).roundToInt().toByte() * degreesPerStep
 }
 
 internal fun inFront(dx: Double, dz: Double, normalX: Double, normalZ: Double): Boolean {
@@ -178,19 +181,15 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
                 retire(id)
                 continue
             }
-            val desk = desks[id]
-            val yaw = desk?.yaw ?: deskFacing(id, actor.yaw)
-            val angle = Math.toRadians(yaw.toDouble())
-            val normalX = -sin(angle)
-            val normalZ = cos(angle)
-            val cards = linkedMapOf<List<String>, MutableMap<UUID, String>>()
+            var desk = desks[id]
+            val cards = linkedMapOf<Float, PendingPages>()
             for (player in trackers) {
                 if (!player.isOnline || !player.isValid || player.world !== actor.world || !player.canSee(actor)) continue
                 val viewer = viewers.getOrPut(player.uniqueId) { DeskViewer(player) }
                 val dx = player.x - actor.x
                 val dy = player.y - actor.y
                 val dz = player.z - actor.z
-                if (dx * dx + dy * dy + dz * dz > RANGE * RANGE || !inFront(dx, dz, normalX, normalZ)) {
+                if (dx * dx + dy * dy + dz * dz > RANGE * RANGE) {
                     if (matchingDesk(offers, viewer)) viewer.mark(actor)
                     continue
                 }
@@ -200,19 +199,20 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
                     visit?.beat(sweep) ?: 0L,
                     Math.floorMod(arrived + viewer.id.leastSignificantBits, 7), visit?.itemFirst, viewer::policy) ?: continue
                 if (card.matchesHand) viewer.mark(actor)
+                if (desk == null) {
+                    val owner = displays ?: PaperPacketDisplays(plugin, "contract-desks").also { displays = it }
+                    desk = RequestDesk(owner, actor)
+                    desks[id] = desk
+                }
+                val yaw = desk.facing(player, dx, dz) ?: continue
                 val item = if (card.matchesHand && card.item != null) viewer.handIcon else card.item
-                cards.getOrPut(listOfNotNull(item), ::linkedMapOf)[viewer.id] = card.line
+                cards.getOrPut(yaw, ::linkedMapOf).getOrPut(listOfNotNull(item), ::linkedMapOf)[viewer.id] = card.line
             }
-            if (cards.isEmpty()) {
+            if (desk == null || cards.isEmpty()) {
                 retire(id)
                 continue
             }
-            // A player behind the counter can see the outline without creating any display owners.
-            val active = desks.getOrPut(id) {
-                val owner = displays ?: PaperPacketDisplays(plugin, "contract-desks").also { displays = it }
-                RequestDesk(owner, actor, yaw)
-            }
-            audience.addAll(active.reconcile(cards, sweep))
+            audience.addAll(desk.reconcile(cards, sweep))
         }
         highlights.reconcile(viewers)
         status = DeskBubbleStatus("ready", desks.size, desks.values.sumOf { it.groups },
@@ -259,55 +259,90 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
     }
 }
 
-/** One fixed sheet per NPC. The display owner handles each viewer's text and matching icon. */
+/** A visit locks its heading at first sight, independently of other players and later speech beats. */
 internal class RequestDesk(
     private val displays: PaperPacketDisplays,
     val carrier: LivingEntity,
-    val yaw: Float,
+    private val sight: PaperVisualAudience = PaperVisualAudience(RANGE, RANGE, RANGE),
 ) : AutoCloseable {
-    class Visit(val firstSweep: Long, val itemFirst: Boolean) {
+    class Visit(val firstSweep: Long, val itemFirst: Boolean, val yaw: Float) {
         fun beat(sweep: Long): Long = (sweep - firstSweep) / SWEEPS_PER_LINE
     }
 
     private val visits = mutableMapOf<UUID, Visit>()
-    private val sight = PaperVisualAudience(RANGE, RANGE, RANGE)
-    private val anchor = carrier.location.apply { this.yaw = this@RequestDesk.yaw; pitch = 0f }
-    private val normalX = -sin(Math.toRadians(yaw.toDouble()))
-    private val normalZ = cos(Math.toRadians(yaw.toDouble()))
-    private var viewers = emptySet<UUID>()
-    private val audience = displays.createAudienceGroup { it.uniqueId in viewers && visible(it) }
-    private val bubble = ContractRequestBubble(displays, anchor, audience, carrier)
+    private val center = carrier.location
+    private val sheets = mutableMapOf<Float, Sheet>()
     var groups = 0
         private set
-    val icons get() = bubble.icons
+    val icons get() = sheets.values.sumOf { it.bubble.icons }
 
     fun visit(viewer: UUID) = visits[viewer]
 
-    fun reconcile(pages: Map<List<String>, Map<UUID, String>>, sweep: Long): Set<UUID> {
-        viewers = bubble.setPages(pages, PaperContractItems::preview)
+    fun facing(player: Player, dx: Double, dz: Double): Float? {
+        val visit = visits[player.uniqueId]
+        if (visit != null) {
+            // Withdraw a sheet after the viewer has passed its edge. Never turn a visible sheet.
+            return visit.yaw.takeIf { sheets.getValue(it).inView(dx, dz) }
+        }
+        if (!visible(player)) return null
+        return deskFacing(dx, dz)
+    }
+
+    fun reconcile(cards: Map<Float, Map<List<String>, Map<UUID, String>>>, sweep: Long): Set<UUID> {
+        sheets.keys.filterNot { it in cards }.forEach { sheets.remove(it)?.close() }
+        val viewers = mutableSetOf<UUID>()
+        groups = 0
+        for ((yaw, pages) in cards) {
+            val sheet = sheets.getOrPut(yaw) { Sheet(yaw) }
+            val accepted = sheet.bubble.setPages(pages, PaperContractItems::preview)
+            sheet.viewers = accepted
+            if (accepted.isEmpty()) {
+                sheets.remove(yaw)?.close()
+                continue
+            }
+            val speechOnly = pages[emptyList()].orEmpty()
+            accepted.forEach { id ->
+                check(viewers.add(id)) { "A visitor cannot be shown two desk headings" }
+                visits.getOrPut(id) { Visit(sweep, id !in speechOnly, yaw) }
+            }
+            groups += pages.values.count { page -> page.keys.any { it in accepted } }
+        }
         visits.keys.retainAll(viewers)
-        val speechOnly = pages[emptyList()].orEmpty()
-        viewers.forEach { id -> visits.getOrPut(id) { Visit(sweep, id !in speechOnly) } }
-        groups = pages.values.count { page -> page.keys.any { it in viewers } }
         return viewers
     }
 
     private fun visible(player: Player): Boolean {
-        // Hide the reverse side of a fixed sign. Core also enforces tracking and sent chunks.
-        if (!inFront(player.x - carrier.x, player.z - carrier.z, normalX, normalZ)) return false
-        anchor.x = carrier.x
-        anchor.y = carrier.y + carrier.height + ContractRequestBubble.HEAD_GAP + ContractRequestBubble.CENTRE_Y
-        anchor.z = carrier.z
-        return sight.detail(player, anchor, 1.8) != VisualDetail.HIDDEN
+        center.x = carrier.x
+        center.y = carrier.y + carrier.height + ContractRequestBubble.HEAD_GAP + ContractRequestBubble.CENTRE_Y
+        center.z = carrier.z
+        return sight.detail(player, center, 1.8) != VisualDetail.HIDDEN
+    }
+
+    private inner class Sheet(heading: Float) : AutoCloseable {
+        private val normalX = -sin(Math.toRadians(heading.toDouble()))
+        private val normalZ = cos(Math.toRadians(heading.toDouble()))
+        var viewers = emptySet<UUID>()
+        private val audience = displays.createAudienceGroup { player ->
+            player.uniqueId in viewers && inView(player.x - carrier.x, player.z - carrier.z) && visible(player)
+        }
+        val bubble = ContractRequestBubble(displays, carrier.location.apply { yaw = heading; pitch = 0f }, audience, carrier)
+
+        fun inView(dx: Double, dz: Double) = inFront(dx, dz, normalX, normalZ)
+
+        override fun close() {
+            viewers = emptySet()
+            try {
+                bubble.close()
+            } finally {
+                audience.close()
+            }
+        }
     }
 
     override fun close() {
-        viewers = emptySet()
         visits.clear()
-        try {
-            bubble.close()
-        } finally {
-            audience.close()
-        }
+        sheets.values.forEach { it.close() }
+        sheets.clear()
+        groups = 0
     }
 }

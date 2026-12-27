@@ -110,10 +110,10 @@ class ContractDeskOfferTest {
     fun `asides really omit the item and all twenty three orders still get a turn`() {
         val offers = menu(*(1..23).map { "item-$it" }.toTypedArray())
         val cycle = (0L..35L).map { requireNotNull(line(offers, it)) }
-        cycle.first() shouldBe DeskCard("Эй, alice!")
-        cycle[1] shouldBe DeskCard("Я покупаю", "item-1")
-        cycle[2] shouldBe DeskCard("Ищу", "item-2")
-        cycle[3] shouldBe DeskCard("Кухня зовёт!")
+        cycle.first() shouldBe DeskCard("Привет, alice!")
+        cycle[1] shouldBe DeskCard("На кухню бы", "item-1")
+        cycle[2] shouldBe DeskCard("Куплю", "item-2")
+        cycle[3] shouldBe DeskCard("Просят добавки.")
         cycle.filterIndexed { beat, _ -> beat % 3 == 0 }.all { it.item == null } shouldBe true
         cycle.mapNotNull { it.item } shouldBe offers.map { it.itemKey } + "item-1"
         line(emptyList(), 0) shouldBe null
@@ -123,7 +123,7 @@ class ContractDeskOfferTest {
             card.item shouldBe if (beat % 3 == 2L) null else "item-22"
             line(offers, beat, "no-order") shouldBe line(offers, beat)
         }
-        line(offers, 2, "item-22") shouldBe DeskCard("Эй, alice!", matchesHand = true)
+        line(offers, 2, "item-22") shouldBe DeskCard("Привет, alice!", matchesHand = true)
     }
 
     @Test
@@ -133,9 +133,9 @@ class ContractDeskOfferTest {
         line(menu, 2)?.item shouldBe "minecraft:salmon"
         line(menu, 4)?.item shouldBe "minecraft:cod"
         for (fish in PaperContractItems.rawFishKeys) {
-            line(menu, 0, fish) shouldBe DeskCard("Вижу", fish, true)
+            line(menu, 0, fish) shouldBe DeskCard("Как раз ищу", fish, true)
         }
-        line(menu, 0, "minecraft:cooked_cod") shouldBe DeskCard("Эй, alice!")
+        line(menu, 0, "minecraft:cooked_cod") shouldBe DeskCard("Привет, alice!")
     }
 
     @Test
@@ -145,12 +145,12 @@ class ContractDeskOfferTest {
         )
         val pending = listOf(ContractQuotaReservation("one", "bob", 2, 50))
         val orders = listOf(requireNotNull(offer(state = state, pending = pending)))
-        line(orders, 0)?.line shouldBe "Эй, alice!"
-        line(orders, 0, name = "bob")?.line shouldBe "Эй, bob!"
-        line(orders, 6)?.line shouldBe "За груз спасибо!"
-        line(orders, 6, name = "bob")?.line shouldBe "Есть минутка?"
-        line(orders, 1, order.itemKey) shouldBe DeskCard("Ещё куплю", order.itemKey, true)
-        line(orders, 1, order.itemKey, "bob") shouldBe DeskCard("Куплю", order.itemKey, true)
+        line(orders, 0)?.line shouldBe "А вот и alice!"
+        line(orders, 0, name = "bob")?.line shouldBe "Привет, bob!"
+        line(orders, 3)?.line shouldBe "С кухни спасибо!"
+        line(orders, 3, name = "bob")?.line shouldBe "Просят добавки."
+        line(orders, 0, order.itemKey) shouldBe DeskCard("Возьму ещё", order.itemKey, true)
+        line(orders, 0, order.itemKey, "bob") shouldBe DeskCard("Как раз ищу", order.itemKey, true)
         line(orders, 1, "minecraft:diamond")?.matchesHand shouldBe false
         val capped = requireNotNull(offer(state = state.copy(
             perPlayerQuantity = mapOf("alice" to 10L), acceptedQuantity = 10, spentMinor = 250,
@@ -161,35 +161,29 @@ class ContractDeskOfferTest {
     }
 
     @Test
-    fun `every phrase fits the actual bold font and names are literal`() {
-        fun width(s: String) = requireNotNull(ru.arc.paper.menu.DialogTextLayout.naturalWidth(
-            net.kyori.adventure.text.Component.text(s).decorate(net.kyori.adventure.text.format.TextDecoration.BOLD),
-        ))
-        for (group in listOf("forge_orders", "bank_orders", "food_orders", "guild_orders", "custom")) {
-            for (supplied in listOf(true, false)) for (i in 0L..14L) {
-                val chat = deskAside(group, supplied, i, "GrocerMC", 0)
-                (width(chat) in 1..ContractRequestBubble.MAX_LINE_WIDTH) shouldBe true
-                (width(requestVerb(i)) in 1..ContractRequestBubble.MAX_ITEM_LINE_WIDTH) shouldBe true
-                (width(heldRequest(i, supplied)) in 1..ContractRequestBubble.MAX_ITEM_LINE_WIDTH) shouldBe true
+    fun `names are literal and only the greeting is shortened for a wide account`() {
+        for (supplied in listOf(false, true)) {
+            val greeting = if (supplied) "А вот и " else "Привет, "
+            deskSalute("GrocerMC", supplied) shouldBe "${greeting}GrocerMC!"
+            deskSalute("A_3", supplied) shouldBe "${greeting}A_3!"
+            val longest = "W".repeat(16)
+            deskSalute(longest, supplied) shouldBe "$longest!"
+            for (bad in listOf("Nick\n", "<red>", "§1staff", "", "N".repeat(17))) {
+                deskSalute(bad, supplied) shouldBe if (supplied) "А вот и ты!" else "Здравствуй!"
             }
         }
-        deskSalute("GrocerMC") shouldBe "Эй, GrocerMC!"
-        val longest = "W".repeat(16)
-        deskSalute(longest) shouldBe "$longest!"
-        (width(deskSalute(longest)) <= ContractRequestBubble.MAX_LINE_WIDTH) shouldBe true
-        for (bad in listOf("Nick\n", "<red>", "§1staff", "", "N".repeat(17))) deskSalute(bad) shouldBe "Эй, подходи!"
     }
 
     @Test
     fun `every line lasts three normal desk sweeps from the individual arrival`() {
-        val early = RequestDesk.Visit(firstSweep = 101L, itemFirst = false)
-        val late = RequestDesk.Visit(firstSweep = 103L, itemFirst = true)
+        val early = RequestDesk.Visit(firstSweep = 101L, itemFirst = false, yaw = 90f)
+        val late = RequestDesk.Visit(firstSweep = 103L, itemFirst = true, yaw = -90f)
         (103L..110L).map(early::beat) shouldBe listOf(0L, 1L, 1L, 1L, 2L, 2L, 2L, 3L)
         (103L..110L).map(late::beat) shouldBe listOf(0L, 0L, 0L, 1L, 1L, 1L, 2L, 2L)
     }
 
     @Test
-    fun `a hand change cannot replay a greeting or a jab from the same round`() {
+    fun `a hand change cannot replay a greeting or displace a request`() {
         val food = "minecraft:carrot"
         val offers = menu(food)
         fun card(beat: Long, held: Boolean, itemFirst: Boolean?, offset: Int) = requireNotNull(
@@ -199,7 +193,7 @@ class ContractDeskOfferTest {
         )
 
         // The customer picks up food right after Mateo spoke. The next two beats still need an item.
-        card(3, false, false, 6).line shouldBe "Не сожри заказ!"
+        card(3, false, false, 6).line shouldBe "Что у нас к обеду?"
         card(4, true, false, 6).item shouldBe food
         card(5, true, false, 6).item shouldBe food
         for (first in listOf(false, true)) for (offset in 0..6) {
@@ -218,56 +212,69 @@ class ContractDeskOfferTest {
                 }
             }
             asides.size shouldBe 15
-            asides.count { it == "Эй, GrocerMC!" } shouldBe 1
-            asides.count { it == "Не сожри заказ!" } shouldBe 1
-            asides.count { it == "Тебя на фарш?" } shouldBe 1
+            asides.count { it == "Привет, GrocerMC!" } shouldBe 1
+            asides.drop(1).take(4).distinct().size shouldBe 4
+            asides.zipWithNext().none { (first, next) -> first == next } shouldBe true
         }
     }
 
     @Test
-    fun `a personal tease is occasional and never replaces an item or the first greeting`() {
-        val offers = menu("minecraft:coal")
-        for (offset in 0..6) {
-            val cycle = (0L..42L).map { beat ->
-                requireNotNull(requestCard(offers, "viewer", "forge_orders", null, "GrocerMC", beat, offset) {
+    fun `each desk names its own need and recognises a settled supplier without claiming a sale`() {
+        val voices = mapOf(
+            "forge_orders" to ("Кузнице бы" to "Снова к горну?"),
+            "bank_orders" to ("В палату бы" to "Вот твоя запись."),
+            "guild_orders" to ("Гильдии бы" to "Снова с грузом?"),
+            "food_orders" to ("На кухню бы" to "С кухни спасибо!"),
+        )
+        for ((group, voice) in voices) for (offset in 0..6) {
+            val offers = listOf(ContractDeskOffer("item", mapOf("regular" to 1L)) { _, _ -> true })
+            fun cycle(viewer: String) = (0L..14L).map { beat ->
+                requireNotNull(requestCard(offers, viewer, group, null, "GrocerMC", beat, offset) {
                     error("rank not needed")
                 })
             }
-            cycle.first() shouldBe DeskCard("Эй, GrocerMC!")
-            cycle.count { it.item != null } shouldBe 28
-            val remarks = cycle.filter { it.line in setOf("Жопу подковать?", "Тебя в слитки?") }
-            remarks.map { it.line }.distinct().size shouldBe 2
-            remarks.size shouldBe 2
-            remarks.all { it.item == null } shouldBe true
+            val first = cycle("new")
+            val repeat = cycle("regular")
+            first.first() shouldBe DeskCard("Привет, GrocerMC!")
+            repeat.first() shouldBe DeskCard("А вот и GrocerMC!")
+            first[1] shouldBe DeskCard(voice.first, "item")
+            repeat[3] shouldBe DeskCard(voice.second)
+            first.count { it.item != null } shouldBe 10
+            repeat.map { it.item } shouldBe first.map { it.item }
         }
     }
 
     @Test
-    fun `all four signs face the approach used by the Spawn contract quests`() {
+    fun `the sign faces visitors from all four travel points and every other direction`() {
         // Player minus buyer X/Z from ArcRanks travel points and Origin scene homes.
-        // A look-at turn changes the actor, never the counter or the player's approach.
-        fun checkCounter(npc: Int, dx: Double, dz: Double) {
-            val angle = Math.toRadians(deskFacing(npc, 179f).toDouble())
+        fun checkCounter(dx: Double, dz: Double) {
+            val angle = Math.toRadians(requireNotNull(deskFacing(dx, dz)).toDouble())
             val x = -kotlin.math.sin(angle)
             val z = kotlin.math.cos(angle)
             inFront(dx, dz, x, z) shouldBe true
             inFront(-dx, -dz, x, z) shouldBe false
+            // The quantised heading stays within half of one native rotation step.
+            ((dx * x + dz * z) / kotlin.math.hypot(dx, dz) >= kotlin.math.cos(Math.PI / 256) - 1e-8) shouldBe true
         }
-        checkCounter(350, 68.5 - 70.8895, 63.5 - 62.2651)
-        checkCounter(367, -56.5 - (-58.5), 14.5 - 14.5)
-        checkCounter(390, 55.5 - 57.6046, 34.5 - 34.3921)
-        checkCounter(439, -55.5 - (-53.5), 57.5 - 57.5)
+        checkCounter(68.5 - 70.8895, 63.5 - 62.2651)
+        checkCounter(-56.5 - (-58.5), 14.5 - 14.5)
+        checkCounter(55.5 - 57.6046, 34.5 - 34.3921)
+        checkCounter(-55.5 - (-53.5), 57.5 - 57.5)
+        for (tenth in 0..3600) {
+            val rad = Math.toRadians(tenth / 10.0)
+            checkCounter(-kotlin.math.sin(rad), kotlin.math.cos(rad))
+        }
     }
 
     @Test
-    fun `home angles survive head turns and the sign has no rear face`() {
-        for (yaw in listOf(-170f, 90f, 35f)) {
-            deskFacing(350, yaw) shouldBe 60.923325f
-            deskFacing(367, yaw) shouldBe -90f
-            deskFacing(390, yaw) shouldBe 90f
-            deskFacing(439, yaw) shouldBe 90f
-            deskFacing(999, yaw) shouldBe yaw
-        }
+    fun `a direction requires a usable horizontal offset and a fixed face hides its back`() {
+        deskFacing(1.0, 0.0) shouldBe -90f
+        deskFacing(-1.0, 0.0) shouldBe 90f
+        deskFacing(0.0, 1.0) shouldBe 0f
+        deskFacing(0.0, -1.0) shouldBe -180f
+        deskFacing(0.0, 0.0) shouldBe null
+        deskFacing(Double.NaN, 1.0) shouldBe null
+        deskFacing(0.0, Double.POSITIVE_INFINITY) shouldBe null
         inFront(4.0, .0, 1.0, .0) shouldBe true
         inFront(-4.0, .0, 1.0, .0) shouldBe false
         inFront(0.0, 4.0, 1.0, .0) shouldBe false

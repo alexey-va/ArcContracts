@@ -23,7 +23,7 @@ import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.paper.menu.DialogTextLayout
 import java.util.UUID
 
-/** One fixed sheet per NPC. The shared audience must be gated by the viewers returned by [setPages]. */
+/** One fixed sheet per viewing angle. The shared audience must be gated by the viewers returned by [setPages]. */
 internal class ContractRequestBubble(
     private val displays: PaperPacketDisplays,
     anchor: Location,
@@ -160,38 +160,39 @@ internal class ContractRequestBubble(
     }
 
     private fun title(line: String, inline: Boolean): Title {
-        // The extra pixel in vanilla bold closes the one-pixel gaps in these lowercase glyphs.
-        val message = if (line.any { it in "шщжф" }) Component.text(line, INK)
-            else Component.text(line, INK, TextDecoration.BOLD)
+        // A regular face keeps the one-pixel counters in ш, щ, ж and ф open.
+        val message = Component.text(line, if (inline) REQUEST_INK else INK)
         val limit = if (inline) MAX_ITEM_LINE_WIDTH else MAX_LINE_WIDTH
         val width = if (line.isBlank() || line.any(Char::isISOControl)) null else DialogTextLayout.naturalWidth(message)
         if (width == null || width !in 1..limit) return if (inline) DEFAULT_REQUEST else DEFAULT_GREETING
-        return Title(message, inline, if (inline) minOf(3.75f, 70.4f / width) else minOf(2.4f, 108f / width))
+        val span = if (inline) 71.2f else 108f
+        return Title(message, inline, minOf(2.25f, span / width))
     }
 
     private fun titlePose(title: Title): Transformation {
-        // At 40 px/block, a half-pixel origin correction centres the ink. Leave a word space before the model.
-        val height = (title.scale * 1.45f).coerceIn(1.6f, 2.7f)
-        val centre = if (title.inline) -.50f else 0f
+        // At 40 px/block, the 1.78 block caption, .16 gap and .72 model share one centre.
+        val height = (title.scale * 1.20f).coerceIn(1.38f, 2.40f)
+        val centre = if (title.inline) -.44f else 0f
         return pose(centre - title.scale / 80f, CENTRE_Y - height * 5.5f / 40f, .012f, title.scale, height)
     }
 
     private fun sheet() {
-        // Three overlapping opaque vanilla text backgrounds give each corner two steps, on separate planes.
-        paperBand(2.74f, .91f, -.012f)
-        paperBand(3.40f, .55f, -.024f)
-        paperBand(3.12f, .76f, 0f)
+        // Two crossed bands cut steps into a single dark rim. The pale face also backs dark items.
+        band(3.40f, .89f, -.024f, EDGE)
+        band(3.11f, .80f, -.008f, PAPER)
+        band(3.31f, .60f, 0f, PAPER)
         displays.spawnText(origin, TAIL).apply {
-            place(pose(-3.6f / 80f, -.28f, -.036f, 3.6f, 2.2f))
+            place(pose(.07f - 3.85f / 80f, CENTRE_Y - .805f, -.012f, 3.85f, 2f))
+            isShadowed = true
             backgroundColor = CLEAR
         }
     }
 
-    private fun paperBand(width: Float, height: Float, depth: Float) {
+    private fun band(width: Float, height: Float, depth: Float, color: Color) {
         // A space has a 5 × 10 px backdrop at 40 px/block, centred half a pixel to the right.
         displays.spawnText(origin, Component.space()).apply {
             place(pose(-width / 10f, CENTRE_Y - height / 2f, depth, width * 8f, height * 4f))
-            backgroundColor = PAPER
+            backgroundColor = color
         }
     }
 
@@ -231,17 +232,19 @@ internal class ContractRequestBubble(
 
     companion object {
         const val HEAD_GAP = 1.54f
-        const val MAX_LINE_WIDTH = 120
-        const val MAX_ITEM_LINE_WIDTH = 72
+        const val MAX_LINE_WIDTH = 108
+        const val MAX_ITEM_LINE_WIDTH = 70
         private const val MAX_REVOKED = 32
-        const val CENTRE_Y = .59f
-        private const val ICON_X = .96f
-        private const val ICON_SIZE = .84f
-        private val PAPER = Color.fromARGB(255, 224, 242, 241)
+        const val CENTRE_Y = .46f
+        private const val ICON_X = .97f
+        private const val ICON_SIZE = .72f
+        private val EDGE = Color.fromRGB(0x452C2C)
+        private val PAPER = Color.fromRGB(0xFFEBC3)
         private val CLEAR = Color.fromARGB(0)
-        private val INK = TextColor.color(0x172932)
-        private val DEFAULT_REQUEST = Title(Component.text("Куплю", INK, TextDecoration.BOLD), true, 70.4f / 37f)
-        private val DEFAULT_GREETING = Title(Component.text("Подходи!", INK, TextDecoration.BOLD), false, 108f / 54f)
-        private val TAIL = Component.text("▼", TextColor.color(0xE0F2F1))
+        private val INK = TextColor.color(0x382124)
+        private val REQUEST_INK = TextColor.color(0x723619)
+        private val DEFAULT_REQUEST = Title(Component.text("Куплю", REQUEST_INK), true, 2.225f)
+        private val DEFAULT_GREETING = Title(Component.text("Здравствуй!", INK), false, 1.7f)
+        private val TAIL = Component.text("▼", TextColor.color(PAPER.asRGB()), TextDecoration.ITALIC)
     }
 }
