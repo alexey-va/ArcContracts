@@ -226,7 +226,7 @@ class PaperContractSubmissionGatewaysTest : StringSpec({
             val gateway = PaperContractInventoryGateway()
 
             gateway.prepare(player.uniqueId.toString(), "minecraft:stone", 8) shouldBe null
-            gateway.prepare(player.uniqueId.toString(), "slimefun:basic_machine", 1) shouldBe null
+            gateway.prepare(player.uniqueId.toString(), "example:basic_machine", 1) shouldBe null
         }
     }
 
@@ -241,7 +241,7 @@ class PaperContractSubmissionGatewaysTest : StringSpec({
         player.inventory.setItem(3, ItemStack(Material.COAL, 64))
 
         PaperContractItems.countMatching(player, "minecraft:raw_iron") shouldBe 39
-        PaperContractItems.countMatching(player, "slimefun:raw_iron") shouldBe 0
+        PaperContractItems.countMatching(player, "example:raw_iron") shouldBe 0
     }
 
     "season operations without an active player never send a currency or a blank name to RedisEconomy" {

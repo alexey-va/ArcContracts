@@ -5,7 +5,6 @@ import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.format.TextColor
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
-import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import ru.arc.config.Config
@@ -270,9 +269,6 @@ object NpcContractsGui {
     private fun handSummary(held: ItemStack, count: Int): Component = when {
         held.type.isAir || held.amount <= 0 -> dialogText("all", "hand.empty",
             "<#e8dfd2>Возьмите предмет в основную руку и повторите поиск.")
-        held.type == Material.COD && !PaperContractItems.available(PaperContractItems.CUSTOM_CATCH) &&
-            held.itemMeta.run { hasItemName() && !hasCustomName() } -> dialogText("all", "hand.check-catch",
-            "<#e8dfd2>Проверьте улов на спавне у Матео в баре.")
         PaperContractItems.keyOf(held) == null -> dialogText("all", "hand.modified",
             "<#e8dfd2>Этот предмет не подходит.\nВозьмите товар без переименования и других изменений.")
         else -> dialogText("all", if (count == 0) "hand.no-match" else "hand.summary",

@@ -83,7 +83,6 @@ internal object PaperContractItems {
     const val CUSTOM_CATCH = "arc:custom_catch"
     val rawFishKeys = setOf("minecraft:cod", "minecraft:salmon", "minecraft:tropical_fish", "minecraft:pufferfish")
     private val harvest = ContractFoodProvider("ItemsAdder", "dev.lone.itemsadder.api.CustomStack") { HarvestItems.ready() }
-    private val fishing = ContractFoodProvider("CustomFishing", "net.momirealms.customfishing.api.BukkitCustomFishingPlugin")
 
     fun material(itemKey: String): Material? {
         if (itemKey == ANY_RAW_FISH || itemKey == CUSTOM_CATCH) return Material.COD
@@ -95,25 +94,22 @@ internal object PaperContractItems {
 
     fun available(itemKey: String): Boolean = when (itemKey) {
         CUSTOM_HARVEST -> harvest.available()
-        CUSTOM_CATCH -> fishing.available()
         else -> true
     }
 
     /** A validated variant is a model identifier only. Never copy a player's metadata to a display. */
     fun previewKey(stack: ItemStack, acceptedKey: String?): String? = when (acceptedKey) {
         CUSTOM_HARVEST -> harvest.read { HarvestItems.model(stack) } ?: acceptedKey
-        CUSTOM_CATCH -> fishing.read { CatchItems.model(stack) }?.let { "$CUSTOM_CATCH/$it" } ?: acceptedKey
+        CUSTOM_CATCH -> CatchItems.model(stack)?.let { "$CUSTOM_CATCH/$it" } ?: acceptedKey
         else -> acceptedKey
     }
 
     /** Used only by the packet display. Never create an item for a player's inventory here. */
     fun preview(itemKey: String): ItemStack? = when {
         itemKey.startsWith("customcrops:") -> harvest.read { HarvestItems.preview(itemKey) }
-        itemKey.startsWith("$CUSTOM_CATCH/") -> fishing.read {
-            itemKey.substringAfter('/').toIntOrNull()?.let { CatchItems.preview(it) }
-        }
+        itemKey.startsWith("$CUSTOM_CATCH/") -> itemKey.substringAfter('/').toIntOrNull()?.let(CatchItems::preview)
         itemKey == CUSTOM_HARVEST -> harvest.read { HarvestItems.preview() }
-        itemKey == CUSTOM_CATCH -> fishing.read { CatchItems.preview() }
+        itemKey == CUSTOM_CATCH -> CatchItems.preview()
         else -> material(itemKey)?.let(::ItemStack)
     }
 
@@ -121,7 +117,7 @@ internal object PaperContractItems {
         stack.type.isAir || stack.amount <= 0 -> null
         stack.isSimilar(ItemStack(stack.type, stack.amount)) -> stack.type.key.toString()
         stack.type == Material.APPLE && harvest.accepts(stack, HarvestItems::accepts) -> CUSTOM_HARVEST
-        stack.type == Material.COD && fishing.accepts(stack, CatchItems::accepts) -> CUSTOM_CATCH
+        stack.type == Material.COD && CatchItems.accepts(stack) -> CUSTOM_CATCH
         else -> null
     }
 

@@ -18,9 +18,6 @@ dependencyResolutionManagement {
                 includeModule("com.github.LoneDev6", "api-itemsadder")
             }
         }
-        maven("https://repo.momirealms.net/releases/") {
-            content { includeModule("net.momirealms", "custom-fishing") }
-        }
         maven("https://repo.papermc.io/repository/maven-public/") {
             content {
                 includeGroup("io.papermc.paper")

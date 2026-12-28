@@ -183,8 +183,8 @@ startup), PID 453800. A fresh complete observation was empty before activation.
 All three candidate root JAR hashes match, and the complete 111-plugin runtime
 inventory reports enabled ArcFarms 0.47.6, ArcExcellentCrates 0.14.67 and
 ArcContracts 0.1.21. The coordinated ArcEvents 0.5.39 on-disk candidate also
-activated; its hash matches its owner's receipt. ARC remains 1.4.520 and GravesX
-remains installed, respecting the separate shared-inventory compatibility gate.
+activated; its hash matches its owner's receipt. ARC remains 1.4.520. The separate
+shared-inventory compatibility gate remains in effect.
 No other server was restarted by this task. WorldView is absent and port 25912
 remains closed. Mine reindex completed 588,544 cells / 24,351 indexed mineables.
 

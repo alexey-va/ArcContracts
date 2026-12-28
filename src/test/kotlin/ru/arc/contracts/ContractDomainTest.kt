@@ -24,7 +24,7 @@ class ContractDomainTest : StringSpec({
 
     "normalizes bounded vanilla item keys" {
         ResourceContractDefinition.normalizeItemKey(" Stone ") shouldBe "minecraft:stone"
-        ResourceContractDefinition.normalizeItemKey("slimefun:BASIC_MACHINE") shouldBe "slimefun:basic_machine"
+        ResourceContractDefinition.normalizeItemKey("example:BASIC_MACHINE") shouldBe "example:basic_machine"
     }
 
     "rejects blank, non-namespaced and malformed item identities at the domain boundary" {

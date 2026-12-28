@@ -76,9 +76,11 @@ None of these counters confirms that a client rendered the effect.
 
 Mateo's `arc:custom_harvest` accepts registered ItemsAdder produce at all
 three quality levels and golden tomatoes. `arc:custom_catch` accepts the
-16 configured CustomFishing catches with their registered name, model and size tag.
-Each group uses one price and quota, separate from vanilla apples and cod.
-If a provider is missing, its items can be returned but cannot be sold.
+16 ArcFishing species caught on Spawn. Mateo checks the species, original
+name, model, size and Spawn mark, including the original data on older catches.
+Survival trophies and decorations do not qualify. Each group uses one price
+and quota, separate from vanilla apples and cod. If ItemsAdder is missing,
+produce can be returned but cannot be sold.
 An explicit group count covering the whole catalog allows the leader to add
 new orders midweek within the saved budget, keeping existing orders intact.
 

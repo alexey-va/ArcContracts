@@ -8,7 +8,6 @@ softdepend:
   - packetevents
   - Citizens
   - ItemsAdder
-  - CustomFishing
   - RedisEconomy
 permissions:
   arccontracts.admin:

@@ -334,13 +334,14 @@ class NpcContractDepositGuiTest {
             press("all")
             screens.last().id shouldBe "contracts.catalog"
             val catchOrder = screens.last().buttons.single { plain.serialize(it.label).contains("Улов со спавна") }
-            plain.serialize(catchOrder.tooltip).contains("Проверка на спавне") shouldBe true
-            ContractBookAvailability.resolve(custom, 0, false) shouldBe ContractBookAvailability.ORIGIN_REQUIRED
-            ContractBookAvailability.resolve(custom, 10, true) shouldBe ContractBookAvailability.UNAVAILABLE
+            plain.serialize(catchOrder.tooltip).contains("0 шт.") shouldBe true
+            ContractBookAvailability.resolve(custom, 0, false) shouldBe ContractBookAvailability.ITEMS_MISSING
+            ContractBookAvailability.resolve(custom, 10, false) shouldBe ContractBookAvailability.ORIGIN_REQUIRED
+            ContractBookAvailability.resolve(custom, 10, true) shouldBe ContractBookAvailability.READY
             catchOrder.onClick.handle(context)
             screens.last().id shouldBe "contracts.detail"
             body().contains("Матео в баре на спавне") shouldBe true
-            body().contains("Проверка на спавне") shouldBe true
+            body().contains("0 шт.") shouldBe true
             screens.last().numberInputs.isEmpty() shouldBe true
             player.inventory.setItemInMainHand(ItemStack(Material.COD).apply {
                 editMeta {
@@ -350,7 +351,7 @@ class NpcContractDepositGuiTest {
                 }
             })
             commands.execute(player, arrayOf("hand"))
-            body().contains("Проверьте улов на спавне") shouldBe true
+            body().contains("Этот предмет не подходит") shouldBe true
             screens.last().buttons.map { it.id.value } shouldBe listOf("contracts_refresh", "contracts_all")
             press("all")
             player.inventory.setItemInMainHand(ItemStack(Material.COD, 3))
@@ -924,7 +925,7 @@ class NpcContractDepositGuiTest {
                 val top = view.topInventory
                 top.getItem(0)!!.assertDeskTooltip()
                 top.getItem(0)!!.plainLore().any { "любого качества" in it } shouldBe true
-                top.getItem(2)!!.type shouldBe Material.BARRIER
+                top.getItem(2)!!.type shouldBe Material.COD
                 top.getItem(2)!!.plainLore().any { "любого размера" in it } shouldBe true
                 val geometry = ContractDeskLayout.calculate(orders.size)
                 val apples = ItemStack(Material.APPLE, 7)

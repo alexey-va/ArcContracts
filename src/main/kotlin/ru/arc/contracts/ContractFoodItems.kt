@@ -2,10 +2,14 @@ package ru.arc.contracts
 
 import dev.lone.itemsadder.api.CustomStack
 import dev.lone.itemsadder.api.ItemsAdder
+import net.kyori.adventure.nbt.BinaryTagIO
+import net.kyori.adventure.nbt.NumberBinaryTag
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
-import net.momirealms.customfishing.api.BukkitCustomFishingPlugin
 import org.bukkit.Bukkit
+import org.bukkit.NamespacedKey
 import org.bukkit.inventory.ItemStack
+import org.bukkit.persistence.PersistentDataType
+import java.io.IOException
 import java.util.logging.Level
 
 /** Resolve only installed providers. The always-loaded menu and inventory code uses Paper types only. */
@@ -64,25 +68,31 @@ internal object HarvestItems {
 }
 
 internal object CatchItems {
-    // CustomFishing/contents/item/default.yml. The size is stored in centimetres.
-    private data class Species(val model: Int, val sizes: ClosedFloatingPointRange<Float>)
+    private val spawn = NamespacedKey("arcfishing", "spawn")
+    private val version = NamespacedKey("arcfishing", "version")
+    private val speciesId = NamespacedKey("arcfishing", "species")
+    private val length = NamespacedKey("arcfishing", "length_mm")
+    private val reader = BinaryTagIO.reader(262_144L)
+    const val LEGACY_TAG = "CustomFishing"
+
+    private data class Species(val name: String, val model: Int, val sizes: ClosedFloatingPointRange<Float>)
     private val species = mapOf(
-        "tuna_fish" to Species(50001, 40f..180f),
-        "pike_fish" to Species(50004, 25f..140f),
-        "gold_fish" to Species(50007, 3f..25f),
-        "perch_fish" to Species(50010, 10f..50f),
-        "mullet_fish" to Species(50013, 20f..70f),
-        "sardine_fish" to Species(50016, 8f..25f),
-        "carp_fish" to Species(50019, 20f..100f),
-        "cat_fish" to Species(50022, 30f..250f),
-        "octopus" to Species(50025, 10f..150f),
-        "sunfish" to Species(50028, 40f..240f),
-        "red_snapper_fish" to Species(50031, 15f..95f),
-        "salmon_void_fish" to Species(50034, 25f..110f),
-        "woodskip_fish" to Species(50037, 10f..45f),
-        "sturgeon_fish" to Species(50040, 50f..220f),
-        "blue_jellyfish" to Species(50043, 2f..35f),
-        "pink_jellyfish" to Species(50046, 3f..45f),
+        "tuna_fish" to Species("Тунец", 50001, 40f..180f),
+        "pike_fish" to Species("Щука", 50004, 25f..140f),
+        "gold_fish" to Species("Золотая рыбка", 50007, 3f..25f),
+        "perch_fish" to Species("Окунь", 50010, 10f..50f),
+        "mullet_fish" to Species("Кефаль", 50013, 20f..70f),
+        "sardine_fish" to Species("Сардина", 50016, 8f..25f),
+        "carp_fish" to Species("Карп", 50019, 20f..100f),
+        "cat_fish" to Species("Сом", 50022, 30f..250f),
+        "octopus" to Species("Осьминог", 50025, 10f..150f),
+        "sunfish" to Species("Рыба-луна", 50028, 40f..240f),
+        "red_snapper_fish" to Species("Красный луциан", 50031, 15f..95f),
+        "salmon_void_fish" to Species("Лосось Пустоты", 50034, 25f..110f),
+        "woodskip_fish" to Species("Древолаз", 50037, 10f..45f),
+        "sturgeon_fish" to Species("Осётр", 50040, 50f..220f),
+        "blue_jellyfish" to Species("Синяя медуза", 50043, 2f..35f),
+        "pink_jellyfish" to Species("Розовая медуза", 50046, 3f..45f),
     )
 
     /** A display model only. No fishing identity, generated size or reward data. */
@@ -103,14 +113,30 @@ internal object CatchItems {
     fun accepts(stack: ItemStack): Boolean {
         val meta = stack.itemMeta
         if (meta.hasCustomName() || !meta.hasItemName() || meta.hasEnchants()) return false
-        val plugin = BukkitCustomFishingPlugin.getInstance()
-        val manager = plugin.itemManager
-        val id = manager.getCustomFishingItemID(stack) ?: return false
-        val expected = species[id] ?: return false
-        if (meta.customModelDataComponent.floats.singleOrNull() != expected.model.toFloat()) return false
-        val size = manager.getFishSize(stack) ?: return false
-        if (size !in expected.sizes) return false
-        val name = plugin.lootManager.getLoot(id).orElse(null)?.nick() ?: return false
-        return PlainTextComponentSerializer.plainText().serialize(meta.itemName()) == name
+        val model = meta.customModelDataComponent.floats.singleOrNull() ?: return false
+        val (id, fish) = species.entries.firstOrNull { it.value.model.toFloat() == model } ?: return false
+        if (PlainTextComponentSerializer.plainText().serialize(meta.itemName()) != fish.name) return false
+        val tags = meta.persistentDataContainer
+        if (!tags.has(spawn)) return legacyCatch(stack, id, fish)
+        // The three display fields also exist on Survival trophies. Only Spawn marks a catch for sale.
+        return tags.has(spawn, PersistentDataType.BYTE) && tags.get(spawn, PersistentDataType.BYTE) == 1.toByte() &&
+            tags.has(version, PersistentDataType.INTEGER) && tags.get(version, PersistentDataType.INTEGER) == 1 &&
+            tags.has(speciesId, PersistentDataType.STRING) && tags.get(speciesId, PersistentDataType.STRING) == id &&
+            tags.has(length, PersistentDataType.INTEGER) &&
+            tags.get(length, PersistentDataType.INTEGER)?.let { it / 10f in fish.sizes } == true
+    }
+
+    // Older catches have an immutable compound outside Bukkit's persistent data container.
+    private fun legacyCatch(stack: ItemStack, id: String, fish: Species): Boolean {
+        return try {
+            val item = reader.read(stack.serializeAsBytes().inputStream(), BinaryTagIO.Compression.GZIP)
+            val data = item.getCompound("components").getCompound("minecraft:custom_data").getCompound(LEGACY_TAG)
+            val size = (data.get("size") as? NumberBinaryTag)?.floatValue() ?: return false
+            data.getString("id") == id && size in fish.sizes
+        } catch (_: IOException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        }
     }
 }

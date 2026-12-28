@@ -10,11 +10,9 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.runBlocking
+import net.kyori.adventure.nbt.BinaryTagIO
+import net.kyori.adventure.nbt.CompoundBinaryTag
 import net.kyori.adventure.text.Component
-import net.momirealms.customfishing.api.BukkitCustomFishingPlugin
-import net.momirealms.customfishing.api.mechanic.item.ItemManager
-import net.momirealms.customfishing.api.mechanic.loot.Loot
-import net.momirealms.customfishing.api.mechanic.loot.LootManager
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.entity.Player
@@ -23,7 +21,7 @@ import org.bukkit.persistence.PersistentDataType
 import org.junit.jupiter.api.Test
 import ru.arc.paper.playerstate.PaperPlayerDataPersistence
 import ru.arc.paper.testing.MockBukkitTestRuntime
-import java.util.Optional
+import java.io.ByteArrayOutputStream
 
 private val testId = NamespacedKey("fixture", "id")
 
@@ -155,72 +153,116 @@ class ContractFoodItemsTest {
         } }
     }
 
+    private fun legacyItem(id: String? = "tuna_fish", size: Float? = 92.5f): ByteArray {
+        val catch = CompoundBinaryTag.builder().apply {
+            if (id != null) putString("id", id)
+            if (size != null) putFloat("size", size)
+        }.build()
+        val data = CompoundBinaryTag.builder().put(CatchItems.LEGACY_TAG, catch).build()
+        val components = CompoundBinaryTag.builder().put("minecraft:custom_data", data).build()
+        val root = CompoundBinaryTag.builder().put("components", components).build()
+        val bytes = ByteArrayOutputStream()
+        BinaryTagIO.writer().write(root, bytes, BinaryTagIO.Compression.GZIP)
+        return bytes.toByteArray()
+    }
+
+    // MockBukkit drops the model component on ItemMeta copies and has a different binary item format.
+    private fun tuna(): ItemStack {
+        val metadata = ItemStack(Material.COD).itemMeta.apply {
+            itemName(Component.text("Тунец"))
+            setCustomModelDataComponent(customModelDataComponent.apply { floats = listOf(50001f) })
+        }
+        return mockk<ItemStack> {
+            every { type } returns Material.COD
+            every { amount } returns 1
+            every { isSimilar(any()) } returns false
+            every { itemMeta } returns metadata
+        }
+    }
+
     @Test
-    fun `custom catches require a native id compatible model original name and bounded size`() {
-        MockBukkitTestRuntime.open().use { paper ->
-            // MockBukkit 4.116.3 drops the 1.21 model component when copying ItemMeta.
-            val metadata = ItemStack(Material.COD).itemMeta.apply {
-                itemName(Component.text("Тунец"))
-                setCustomModelDataComponent(customModelDataComponent.apply { floats = listOf(50001f) })
-            }
-            val tuna = mockk<ItemStack> {
-                every { type } returns Material.COD
-                every { amount } returns 1
-                every { isSimilar(any()) } returns false
-                every { itemMeta } returns metadata
-            }
+    fun `old catches retain their identity without an installed provider or atlas tags`() {
+        MockBukkitTestRuntime.open().use {
+            val tuna = tuna()
             val plain = ItemStack(Material.COD, 5)
             val player = mockk<Player> { every { inventory.storageContents } returns arrayOf(tuna, plain) }
-            PaperContractItems.keyOf(tuna) shouldBe null
-            paper.createSimplePlugin("CustomFishing")
-            val manager = mockk<ItemManager>()
-            val registry = mockk<LootManager>()
-            val loot = mockk<Loot> { every { nick() } returns "Тунец" }
-            val provider = mockk<BukkitCustomFishingPlugin> {
-                every { itemManager } returns manager
-                every { lootManager } returns registry
+            val key = PaperContractItems.CUSTOM_CATCH
+            PaperContractItems.available(key) shouldBe true
+            for (size in listOf(40f, 92.5f, 180f)) {
+                every { tuna.serializeAsBytes() } returns legacyItem(size = size)
+                PaperContractItems.keyOf(tuna) shouldBe key
             }
-            mockkStatic(BukkitCustomFishingPlugin::class)
-            try {
-                every { BukkitCustomFishingPlugin.getInstance() } returns provider
-                every { registry.getLoot("tuna_fish") } returns Optional.of(loot)
-                every { manager.getCustomFishingItemID(any()) } returns "tuna_fish"
-                for (value in listOf(40f, 92.5f, 180f)) {
-                    every { manager.getFishSize(any()) } returns value
-                    PaperContractItems.keyOf(tuna) shouldBe PaperContractItems.CUSTOM_CATCH
-                    PaperContractItems.previewKey(tuna, PaperContractItems.CUSTOM_CATCH) shouldBe "arc:custom_catch/50001"
-                }
-                PaperContractItems.preview("arc:custom_catch/123456") shouldBe null
-                PaperContractItems.preview("arc:custom_catch/bad") shouldBe null
-                PaperContractItems.preview("arc:custom_catch/50001")?.type shouldBe Material.COD
-                PaperContractItems.countMatching(player, PaperContractItems.CUSTOM_CATCH) shouldBe 1
-                PaperContractItems.countMatching(player, PaperContractItems.ANY_RAW_FISH) shouldBe 5
-                PaperContractItems.countMatching(player, "minecraft:cod") shouldBe 5
-                metadata.customName(Component.text("Тунец"))
+            PaperContractItems.previewKey(tuna, key) shouldBe "arc:custom_catch/50001"
+            PaperContractItems.preview("arc:custom_catch/123456") shouldBe null
+            PaperContractItems.preview("arc:custom_catch/bad") shouldBe null
+            PaperContractItems.preview("arc:custom_catch/50001")?.type shouldBe Material.COD
+            PaperContractItems.countMatching(player, key) shouldBe 1
+            PaperContractItems.countMatching(player, PaperContractItems.ANY_RAW_FISH) shouldBe 5
+            PaperContractItems.countMatching(player, "minecraft:cod") shouldBe 5
+            val meta = tuna.itemMeta
+            meta.customName(Component.text("Тунец"))
+            PaperContractItems.keyOf(tuna) shouldBe null
+            meta.customName(null)
+            meta.itemName(Component.text("Щука"))
+            PaperContractItems.keyOf(tuna) shouldBe null
+            meta.itemName(Component.text("Тунец"))
+            for (value in listOf(null, 39.9f, 180.1f, Float.NaN, Float.POSITIVE_INFINITY)) {
+                every { tuna.serializeAsBytes() } returns legacyItem(size = value)
                 PaperContractItems.keyOf(tuna) shouldBe null
-                metadata.customName(null)
-                metadata.itemName(Component.text("Щука"))
+            }
+            for (id in listOf(null, "cod", "pike_fish", "other:tuna_fish")) {
+                every { tuna.serializeAsBytes() } returns legacyItem(id = id)
                 PaperContractItems.keyOf(tuna) shouldBe null
-                metadata.itemName(Component.text("Тунец"))
-                every { registry.getLoot("tuna_fish") } returns Optional.empty()
+            }
+            every { tuna.serializeAsBytes() } returns byteArrayOf(1, 2, 3)
+            PaperContractItems.keyOf(tuna) shouldBe null
+            PaperContractItems.countMatching(player, key) shouldBe 0
+            PaperContractItems.countMatching(player, PaperContractItems.ANY_RAW_FISH) shouldBe 5
+        }
+    }
+
+    @Test
+    fun `only Spawn marks a new catch for sale and no display metadata can replace a missing mark`() {
+        MockBukkitTestRuntime.open().use {
+            val tuna = tuna()
+            val meta = tuna.itemMeta
+            val tags = meta.persistentDataContainer
+            val spawn = NamespacedKey("arcfishing", "spawn")
+            val version = NamespacedKey("arcfishing", "version")
+            val species = NamespacedKey("arcfishing", "species")
+            val length = NamespacedKey("arcfishing", "length_mm")
+            val key = PaperContractItems.CUSTOM_CATCH
+            every { tuna.serializeAsBytes() } returns legacyItem(null, null)
+            PaperContractItems.keyOf(tuna) shouldBe null // decoration
+            tags.set(species, PersistentDataType.STRING, "tuna_fish")
+            tags.set(version, PersistentDataType.INTEGER, 1)
+            tags.set(length, PersistentDataType.INTEGER, 925)
+            PaperContractItems.keyOf(tuna) shouldBe null // Survival trophy
+            every { tuna.serializeAsBytes() } returns legacyItem()
+            PaperContractItems.keyOf(tuna) shouldBe key // old Spawn catch with atlas tags
+            tags.set(spawn, PersistentDataType.STRING, "1")
+            PaperContractItems.keyOf(tuna) shouldBe null
+            tags.set(spawn, PersistentDataType.BYTE, 0)
+            PaperContractItems.keyOf(tuna) shouldBe null
+            every { tuna.serializeAsBytes() } throws AssertionError("New catches use persistent data")
+            tags.set(spawn, PersistentDataType.BYTE, 1)
+            for (mm in listOf(400, 925, 1800)) {
+                tags.set(length, PersistentDataType.INTEGER, mm)
+                PaperContractItems.keyOf(tuna) shouldBe key
+            }
+            for (mm in listOf(399, 1801)) {
+                tags.set(length, PersistentDataType.INTEGER, mm)
                 PaperContractItems.keyOf(tuna) shouldBe null
-                every { registry.getLoot("tuna_fish") } returns Optional.of(loot)
-                PaperContractItems.keyOf(tuna) shouldBe PaperContractItems.CUSTOM_CATCH
-                for (value in listOf(null, 39.9f, 180.1f, Float.NaN, Float.POSITIVE_INFINITY)) {
-                    every { manager.getFishSize(any()) } returns value
-                    PaperContractItems.keyOf(tuna) shouldBe null
-                }
-                every { manager.getFishSize(any()) } returns 55f
-                for (id in listOf(null, "cod", "pike_fish", "other:tuna_fish")) {
-                    every { manager.getCustomFishingItemID(any()) } returns id
-                    PaperContractItems.keyOf(tuna) shouldBe null
-                }
-                every { manager.getCustomFishingItemID(any()) } returns "tuna_fish"
-                paper.server.pluginManager.disablePlugin(requireNotNull(paper.server.pluginManager.getPlugin("CustomFishing")))
-                PaperContractItems.keyOf(tuna) shouldBe null
-                PaperContractItems.countMatching(player, PaperContractItems.CUSTOM_CATCH) shouldBe 0
-                PaperContractItems.countMatching(player, PaperContractItems.ANY_RAW_FISH) shouldBe 5
-            } finally { unmockkStatic(BukkitCustomFishingPlugin::class) }
+            }
+            tags.set(length, PersistentDataType.INTEGER, 925)
+            tags.set(species, PersistentDataType.STRING, "skoren")
+            PaperContractItems.keyOf(tuna) shouldBe null
+            tags.set(species, PersistentDataType.STRING, "tuna_fish")
+            tags.set(version, PersistentDataType.INTEGER, 2)
+            PaperContractItems.keyOf(tuna) shouldBe null
+            tags.set(version, PersistentDataType.INTEGER, 1)
+            meta.setCustomModelDataComponent(meta.customModelDataComponent.apply { floats = listOf(50002f) })
+            PaperContractItems.keyOf(tuna) shouldBe null
         }
     }
 }
