@@ -42,6 +42,34 @@ class ContractRequestBubbleTest {
     private val sheetParts = 4
 
     @Test
+    fun `only Arthur has a lower sheet with room for his name beneath the tail`() {
+        val arthur = UUID.fromString("c46e56ea-96f7-4770-8f71-c9ed234ba01b")
+        for (other in listOf(
+            "9b6b7f2c-65c1-458b-ad81-f77a7852943f", // Mila
+            "e4daaf8c-a028-4e7e-9ba6-d762160b93a9", // Grigory
+            "e9792fe9-a43c-41fd-bdb9-d18d579ce211", // Mateo
+        )) deskHeadGap(UUID.fromString(other)) shouldBe 1.54f
+        with(Stage()) {
+            val sheet = ContractRequestBubble(renderer, anchor, audience, carrier, deskHeadGap(arthur))
+            val pages = mapOf(coal to mapOf(alex to "В палату бы"), speech to mapOf(mira to "Сверим по книге?"))
+            sheet.setPages(pages) { sample } shouldBe setOf(alex, mira)
+            for (band in transforms.take(3)) {
+                (abs(band.translation.y + band.scale.y / 8 - 1.28f) < .001f) shouldBe true
+            }
+            val tail = transforms[3]
+            // The shadow reaches two native pixels above the tail origin. ARC draws the name at +.20.
+            val shadow = tail.translation.y + tail.scale.y * 2 / 40
+            val nameTop = .20f + .92f * 9 / 40
+            (shadow - nameTop in 0.12f..0.18f) shouldBe true
+            for (title in transforms.drop(sheetParts)) {
+                (abs(title.translation.y + title.scale.y * 5.5f / 40 - 1.28f) < .001f) shouldBe true
+            }
+            verify { icons.single().transformation = match { abs(it.translation.y - 1.28f) < .001f } }
+            sheet.close()
+        }
+    }
+
+    @Test
     fun `Mateo and player NPCs qualify and all villager layers ride at the current height`() {
         with(Stage()) {
             val npc = mockk<NPC> { every { isSpawned } returns true }

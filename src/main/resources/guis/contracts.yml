@@ -128,9 +128,9 @@ boards:
   bank_orders:
     desk-title: "<#20252b>Закупки палаты сделок"
     name: "Палата сделок"
-    speaker: "Фома"
+    speaker: "Артур"
     availability:
-      origin-required: "<yellow>Сдача: Фома в палате сделок на спавне"
+      origin-required: "<yellow>Сдача: Артур в палате сделок на спавне"
     detail:
       purpose: "<gray>Металл и принадлежности для конторы."
     dialog:

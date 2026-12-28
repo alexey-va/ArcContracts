@@ -22,6 +22,7 @@ import kotlin.math.sin
 
 private const val RANGE = 24.0
 private const val SWEEPS_PER_LINE = 3L
+private val ARTHUR_UUID = UUID.fromString("c46e56ea-96f7-4770-8f71-c9ed234ba01b")
 private typealias PendingPages = MutableMap<List<String>, MutableMap<UUID, String>>
 private val CLOSE_VIEW_COSINE_SQUARED = cos(Math.toRadians(55.0)).let { it * it }
 
@@ -41,6 +42,9 @@ internal fun deskActor(npc: NPC?): LivingEntity? {
             it.world.name == ContractOriginGate.ORIGIN_WORLD
     }
 }
+
+// Arthur has just one name line. Use the Citizens UUID, which survives respawns and display renames.
+internal fun deskHeadGap(npcUuid: UUID) = if (npcUuid == ARTHUR_UUID) .82f else ContractRequestBubble.HEAD_GAP
 
 /** Minecraft yaw points south at zero. Share a sheet only for identical packet angles. */
 internal fun deskFacing(dx: Double, dz: Double): Float? {
@@ -114,7 +118,7 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
         else -> null
     }
 
-    private fun actor(id: Int) = deskActor(CitizensAPI.getNPCRegistry().getById(id))
+    private fun citizen(id: Int) = CitizensAPI.getNPCRegistry().getById(id)
 
     private fun offers(group: String, now: Long) =
         ContractsManager.deskOffers(group, now).filter { PaperContractItems.available(it.itemKey) }
@@ -133,7 +137,7 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
             val viewer = DeskViewer(player)
             if (viewer.hand != null) {
                 for ((npcId, group) in ContractOriginGate.routes()) {
-                    val actor = actor(npcId) ?: continue
+                    val actor = deskActor(citizen(npcId)) ?: continue
                     if (!actor.isTrackedBy(player) || !player.canSee(actor)) continue
                     val offers = matching.getOrPut(group to viewer.hand) {
                         ContractsManager.deskOffers(group, now, viewer.hand)
@@ -168,9 +172,10 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
         desks.keys.filterNot { it in routes }.forEach(::retire)
         val audience = hashSetOf<UUID>()
         for ((id, group) in routes) {
-            val actor = actor(id)
+            val npc = citizen(id)
+            val actor = deskActor(npc)
             if (desks[id]?.carrier !== actor) retire(id)
-            if (actor == null) continue
+            if (npc == null || actor == null) continue
             val trackers = actor.trackedBy
             if (trackers.isEmpty()) {
                 retire(id)
@@ -201,7 +206,7 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
                 if (card.matchesHand) viewer.mark(actor)
                 if (desk == null) {
                     val owner = displays ?: PaperPacketDisplays(plugin, "contract-desks").also { displays = it }
-                    desk = RequestDesk(owner, actor)
+                    desk = RequestDesk(owner, actor, npc.uniqueId)
                     desks[id] = desk
                 }
                 val yaw = desk.facing(player, dx, dz) ?: continue
@@ -263,6 +268,7 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
 internal class RequestDesk(
     private val displays: PaperPacketDisplays,
     val carrier: LivingEntity,
+    npcUuid: UUID,
     private val sight: PaperVisualAudience = PaperVisualAudience(RANGE, RANGE, RANGE),
 ) : AutoCloseable {
     class Visit(val firstSweep: Long, val itemFirst: Boolean, val yaw: Float) {
@@ -270,6 +276,7 @@ internal class RequestDesk(
     }
 
     private val visits = mutableMapOf<UUID, Visit>()
+    private val headGap = deskHeadGap(npcUuid)
     private val center = carrier.location
     private val sheets = mutableMapOf<Float, Sheet>()
     var groups = 0
@@ -313,7 +320,7 @@ internal class RequestDesk(
 
     private fun visible(player: Player): Boolean {
         center.x = carrier.x
-        center.y = carrier.y + carrier.height + ContractRequestBubble.HEAD_GAP + ContractRequestBubble.CENTRE_Y
+        center.y = carrier.y + carrier.height + headGap + ContractRequestBubble.CENTRE_Y
         center.z = carrier.z
         return sight.detail(player, center, 1.8) != VisualDetail.HIDDEN
     }
@@ -325,7 +332,9 @@ internal class RequestDesk(
         private val audience = displays.createAudienceGroup { player ->
             player.uniqueId in viewers && inView(player.x - carrier.x, player.z - carrier.z) && visible(player)
         }
-        val bubble = ContractRequestBubble(displays, carrier.location.apply { yaw = heading; pitch = 0f }, audience, carrier)
+        val bubble = ContractRequestBubble(
+            displays, carrier.location.apply { yaw = heading; pitch = 0f }, audience, carrier, headGap,
+        )
 
         fun inView(dx: Double, dz: Double) = inFront(dx, dz, normalX, normalZ)
 

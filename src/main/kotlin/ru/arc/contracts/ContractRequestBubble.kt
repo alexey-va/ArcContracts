@@ -29,6 +29,7 @@ internal class ContractRequestBubble(
     anchor: Location,
     private val audience: PacketDisplayAudienceGroup,
     private val carrier: LivingEntity,
+    private val headGap: Float = HEAD_GAP,
 ) : AutoCloseable {
     private val origin = anchor.clone().apply { pitch = 0f }
     private var passengerOrigin = Vector()
@@ -209,7 +210,7 @@ internal class ContractRequestBubble(
 
     private fun pose(x: Float, y: Float, z: Float, width: Float, height: Float, icon: Boolean = false) =
         Transformation(
-            Vector3f(x, y + HEAD_GAP, z),
+            Vector3f(x, y + headGap, z),
             Quaternionf(),
             Vector3f(width, height, if (icon) .02f else 1f),
             // Cancel ItemDisplay's native Y half-turn. Keep each item's own GUI pose.

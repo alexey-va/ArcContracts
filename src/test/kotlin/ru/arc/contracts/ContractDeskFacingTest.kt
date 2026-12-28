@@ -14,6 +14,7 @@ import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.paper.display.PaperVisualAudience
 import ru.arc.paper.display.VisualDetail
 import java.util.UUID
+import kotlin.math.abs
 
 class ContractDeskFacingTest {
     @Test
@@ -45,7 +46,8 @@ class ContractDeskFacingTest {
         }
         val sight = mockk<PaperVisualAudience>()
         every { sight.detail(any(), any(), any()) } returns VisualDetail.HIDDEN
-        val desk = RequestDesk(renderer, carrier, sight)
+        val arthur = UUID.fromString("c46e56ea-96f7-4770-8f71-c9ed234ba01b")
+        val desk = RequestDesk(renderer, carrier, arthur, sight)
         desk.facing(alice, 2.0, -4.0) shouldBe null
         groups.size shouldBe 0
         every { sight.detail(any(), any(), any()) } returns VisualDetail.FULL
@@ -54,6 +56,11 @@ class ContractDeskFacingTest {
             .mapValues { (_, viewers) -> mapOf(emptyList<String>() to viewers.associate { it.uniqueId to "Привет!" }) }
         desk.reconcile(pages(alice, bob, claire), 20) shouldBe setOf(alice.uniqueId, bob.uniqueId, claire.uniqueId)
         groups.size shouldBe 2
+        // The visibility probe and each independently facing rim share the same centre above the head.
+        verify { sight.detail(alice, match { abs(it.y - 63.08) < .001 }, 1.8) }
+        for (rim in layers.distinctBy { it.first.yaw }.map { it.second }) {
+            verify { rim.transformation = match { abs(it.translation.y + it.scale.y / 8 - 1.28f) < .001f } }
+        }
         layers.map { it.first.yaw }.toSet() shouldBe setOf(-90f, 90f)
         layers.forEach { (at, display) ->
             at.pitch shouldBe 0f
