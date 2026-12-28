@@ -17,7 +17,7 @@ defaults:
     catalog:
       title: "<#f4d87a><bold>Книга заказов"
       orders: "<#e8dfd2>Заказов"
-      stocked: "<#e8dfd2>Товар собран"
+      stocked: "<#e8dfd2>Собрано"
       ready: "<#e8dfd2>Можно сдать"
       page: "<#e8dfd2>Страница <page> <#d7b486>из <pages>"
       empty: "<#e8dfd2>Сейчас открытых заказов нет. Загляните позже."
@@ -189,7 +189,7 @@ boards:
       catalog:
         title: "<#f4d87a><bold>Продукты для бара"
       detail:
-        purpose: "<#ffb277>ПКМ по Матео <#e8dfd2>→ «Сдать продукты»."
+        purpose: "<#e8dfd2>В меню Матео выберите <#ffb277>«Сдать продукты»<#e8dfd2>."
 
 list:
   info:

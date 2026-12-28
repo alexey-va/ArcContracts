@@ -132,13 +132,20 @@ internal fun previewText(component: Component): String = LegacyComponentSerializ
     .character('§').hexColors().useUnusualXRepeatedCharacterHexFormat().build().serialize(component)
 
 internal fun exportContractDialog(name: String, screen: PaperDialogScreen) = exportContractPreview(name, mapOf(
+    "source" to screen.id,
     "title" to previewText(screen.title),
+    "title-component" to GsonComponentSerializer.gson().serializeToTree(screen.title),
+    "external-title-component" to GsonComponentSerializer.gson().serializeToTree(screen.externalTitle),
     "body" to screen.body.map {
         mapOf("text" to previewText(it.text), "width" to it.width, "component" to GsonComponentSerializer.gson().serializeToTree(it.text))
     },
-    "buttons" to screen.buttons.map { mapOf("label" to previewText(it.label), "tooltip" to previewText(it.tooltip), "width" to it.width) },
+    "buttons" to screen.buttons.map {
+        mapOf("id" to it.id.value, "label" to previewText(it.label), "tooltip" to previewText(it.tooltip), "width" to it.width,
+            "label-component" to GsonComponentSerializer.gson().serializeToTree(it.label),
+            "tooltip-component" to GsonComponentSerializer.gson().serializeToTree(it.tooltip))
+    },
     "columns" to screen.columns,
-    "glyphs" to previewGlyphs(screen.body.map { it.text }),
+    "glyphs" to previewGlyphs(listOf(screen.title) + screen.body.map { it.text } + screen.buttons.map { it.label }),
 ))
 
 private fun previewGlyphs(components: List<Component>): List<Map<String, String>> {

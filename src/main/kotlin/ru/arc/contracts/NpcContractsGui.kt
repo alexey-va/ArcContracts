@@ -11,8 +11,6 @@ import ru.arc.config.Config
 import ru.arc.config.ConfigManager
 import ru.arc.core.LifecycleTaskScope
 import ru.arc.core.whenCompleteSync
-import ru.arc.paper.menu.DialogDecoration
-import ru.arc.paper.menu.DialogTables
 import ru.arc.paper.menu.PaperDialogActionId
 import ru.arc.paper.menu.PaperDialogBody
 import ru.arc.paper.menu.PaperDialogButton
@@ -126,11 +124,12 @@ object NpcContractsGui {
     )
 
     private fun showSources(player: Player) {
+        val layout = ContractBookLayout(player)
         val entries = catalogEntries(player, "all", System.currentTimeMillis())
         val counts = entries.groupingBy { it.view.contract.group }.eachCount()
         val buttons = SOURCES.map { group ->
             val count = if (group == "all") entries.size else counts[group] ?: 0
-            PaperDialogButton(
+            val button = PaperDialogButton(
                 action("source_$group"),
                 light("${groupName(group)} ›", sourceColor(group)),
                 tooltip(dialogText(
@@ -141,25 +140,23 @@ object NpcContractsGui {
                 )),
                 width = HALF_BUTTON_WIDTH,
             ) { showList(player, group, 0) }
+            layout.icon(button, ContractBookLayout.sourceIcon(group))
         }
+        val title = dialogText("all", "source.title", "<#f4d87a><bold>Источники заказов")
         val screen = PaperDialogScreen(
             id = "contracts.sources",
-            title = dialogText("all", "source.title", "<#f4d87a><bold>Источники заказов"),
-            body = listOf(PaperDialogBody(dialogText(
-                "all",
-                "source.intro",
-                "<#e8dfd2>Выберите, чьи заказы открыть. Общий список вынесен в отдельный пункт.",
-            ), BODY_WIDTH)),
-            buttons = buttons + handButton(),
+            title = layout.heading(title),
+            externalTitle = title,
+            buttons = buttons + layout.icon(handButton(HALF_BUTTON_WIDTH), ContractBookLayout.SEARCH),
             columns = 2,
         )
         showDialog(player, screen) { showSources(player) }
     }
 
-    private fun handButton() = PaperDialogButton(
+    private fun handButton(width: Int) = PaperDialogButton(
         action("hand"), dialogText("all", "hand.button", "<#ffffff>По предмету в руке ›"),
         tooltip(dialogText("all", "hand.tooltip", "<#e8dfd2>Найти заказы по предмету в основной руке. Предмет останется у вас.")),
-        width = HALF_BUTTON_WIDTH,
+        width = width,
     ) { showList(it.player, "all", 0, byHand = true) }
 
     private fun showList(player: Player, group: String, requestedPage: Int, byHand: Boolean = false) {
@@ -173,14 +170,14 @@ object NpcContractsGui {
         val pages = ((entries.size + PAGE_SIZE - 1) / PAGE_SIZE).coerceAtLeast(1)
         val page = requestedPage.coerceIn(0, pages - 1)
         val pageEntries = entries.drop(page * PAGE_SIZE).take(PAGE_SIZE)
-        val buttonWidth = if (byHand) BUTTON_WIDTH else HALF_BUTTON_WIDTH
+        val layout = ContractBookLayout(player)
         val buttons = mutableListOf<PaperDialogButton>()
         pageEntries.forEachIndexed { index, entry ->
             buttons += PaperDialogButton(
                 action("order_$index"),
-                orderLabel(entry, byHand),
+                orderLabel(layout, entry),
                 orderTooltip(entry),
-                width = buttonWidth,
+                width = ContractBookLayout.WIDTH,
             ) {
                 if (byHand && catalogEntries(player, group, System.currentTimeMillis(), player.inventory.itemInMainHand)
                         .none { current -> current.view.contract.sameOrder(entry.view.contract) }) {
@@ -188,17 +185,17 @@ object NpcContractsGui {
                 } else showDetail(player, group, entry.view.contract.id, null)
             }
         }
-        if (pageEntries.isEmpty()) buttons += PaperDialogButton(
+        if (pageEntries.isEmpty()) buttons += layout.icon(PaperDialogButton(
             action("refresh"), dialogText(group, "buttons.refresh", "<#f4d87a>Обновить заказы"),
             tooltip(dialogText(group, "catalog.refresh-tooltip", "<#e8dfd2>Проверить, появились ли новые заказы.")),
-            width = buttonWidth,
-        ) { showList(player, group, page, byHand) }
-        if (byHand) buttons += PaperDialogButton(
-            action("all"), light("${groupName("all")} ›", WHITE),
+            width = ACTION_WIDTH,
+        ) { showList(player, group, page, byHand) }, ContractBookLayout.REFRESH)
+        if (byHand) buttons += layout.icon(PaperDialogButton(
+            action("all"), light("${groupName("all")} ›", TRADE_COLOR),
             tooltip(dialogText("all", "hand.all-tooltip", "<#e8dfd2>Открыть книгу без фильтра по предмету.")),
-            width = buttonWidth,
-        ) { showList(it.player, "all", 0) }
-        else if (group == "all") buttons += handButton()
+            width = ACTION_WIDTH,
+        ) { showList(it.player, "all", 0) }, ContractBookLayout.BOOK)
+        else if (group == "all") buttons += layout.icon(handButton(ACTION_WIDTH), ContractBookLayout.SEARCH)
 
         fun pageLabel(index: Int) = dialogText(
             group, "catalog.page", "<#e8dfd2>Страница <page> <#d7b486>из <pages>",
@@ -218,48 +215,48 @@ object NpcContractsGui {
                 "last" to light(minOf((target + 1) * PAGE_SIZE, entries.size).toString(), WHITE),
                 "orders" to light(entries.size.toString(), WHITE),
             )
-            val button = PaperDialogButton(action(id), caption, tooltip(pageLabel(target), range), width = buttonWidth) {
+            val button = PaperDialogButton(action(id), caption, tooltip(pageLabel(target), range), width = ACTION_WIDTH) {
                 showList(it.player, group, target, byHand)
             }
-            return if (previous) PaperDialogNavigation.previous(button, caption) else PaperDialogNavigation.next(button, caption)
+            return if (previous) layout.icon(PaperDialogNavigation.previous(button, caption), ContractBookLayout.PREVIOUS)
+                else layout.icon(PaperDialogNavigation.next(button, caption), ContractBookLayout.NEXT)
         }
 
         val summary = when {
-            held != null -> PaperDialogBody(handSummary(held, entries.size), BODY_WIDTH)
-            entries.isEmpty() -> PaperDialogBody(dialogText(group, "catalog.empty",
-                "<#e8dfd2>Сейчас открытых заказов нет. Загляните позже."), BODY_WIDTH)
-            else -> catalogSummary(group, entries)
+            held != null -> layout.panel(handSummary(held, entries.size))
+            entries.isEmpty() -> layout.panel(dialogText(group, "catalog.empty",
+                "<#e8dfd2>Сейчас открытых заказов нет. Загляните позже."))
+            else -> catalogSummary(layout, group, entries)
         }
-        // Keep the summary and page heading in one native text block so four button rows fit at GUI height 240.
-        val header = if (pages == 1) summary else {
-            val heading = DialogDecoration.library().headingBody(pageLabel(page), BODY_WIDTH, DialogDecoration.HeadingStyle.DIAMOND)
-            PaperDialogBody(Component.empty().append(summary.text).append(Component.text("\n\n")).append(heading.text), BODY_WIDTH)
-        }
+        val header = if (pages == 1) summary else PaperDialogBody(
+            summary.text.append(Component.text("\n\n")).append(pageLabel(page)), BODY_WIDTH,
+        )
+        val title = if (byHand) dialogText(group, "hand.title", "<#f4d87a><bold>Заказы по предмету")
+            else dialogText(group, "catalog.title", "<#f4d87a><bold>Книга заказов")
         val screen = PaperDialogScreen(
             id = if (byHand) "contracts.hand" else "contracts.catalog",
-            title = if (byHand) dialogText(group, "hand.title", "<#f4d87a><bold>Заказы по предмету")
-                else dialogText(group, "catalog.title", "<#f4d87a><bold>Книга заказов"),
+            title = layout.heading(title),
+            externalTitle = title,
             body = listOf(header),
             buttons = buttons,
-            columns = if (byHand) 1 else 2,
+            columns = 1,
         )
         val paged = PaperDialogNavigation.bottom(screen, pageButton(page - 1), pageButton(page + 1))
         showDialog(player, paged) { showList(player, group, page, byHand) }
     }
 
-    private fun catalogSummary(group: String, entries: List<CatalogEntry>): PaperDialogBody {
+    private fun catalogSummary(layout: ContractBookLayout, group: String, entries: List<CatalogEntry>): PaperDialogBody {
         val stocked = entries.count { it.available >= it.view.minSubmissionQuantity }
         val ready = entries.count { it.availability == ContractBookAvailability.READY }
         fun count(value: Int, color: TextColor) =
             light(value.toString(), if (value == 0) WARM_COLOR else color).decorate(TextDecoration.BOLD)
-        return DialogTables.factsBody(
+        return layout.facts(
             listOf(
                 dialogText(group, "catalog.orders", "<#e8dfd2>Заказов") to count(entries.size, WHITE),
-                dialogText(group, "catalog.stocked", "<#e8dfd2>Товар собран") to count(stocked, TRADE_COLOR),
+                dialogText(group, "catalog.stocked", "<#e8dfd2>Собрано") to count(stocked, TRADE_COLOR),
                 dialogText(group, "catalog.ready", "<#e8dfd2>Можно сдать") to count(ready, SUCCESS_COLOR),
             ),
-            DialogTables.FactsLayout.METRICS,
-            DialogTables.PanelSpec(DialogTables.PanelSkin.COCOA, BODY_WIDTH, 3, false),
+            metrics = true,
         )
     }
 
@@ -319,15 +316,12 @@ object NpcContractsGui {
             .toList()
     }
 
-    private fun orderLabel(entry: CatalogEntry, byHand: Boolean): Component {
-        val unavailable = entry.availability in INSPECT_ONLY
-        val name = light("${if (unavailable) "[Недоступно] " else ""}${plainName(entry.view)}", WHITE)
-        if (!byHand) return name.append(light(" ›", WHITE))
+    private fun orderLabel(layout: ContractBookLayout, entry: CatalogEntry): Component {
         val group = entry.view.contract.group
         val buyer = dialogPlain(group, "speaker", groupName(group), legacyPath = true)
-        val label = name.append(light(" · $buyer", sourceColor(group)))
-        return if (unavailable) label.append(light(" ›", WHITE)) else label.append(light(" · "))
-            .append(price(entry.view.playerPayoutMinorPerUnit)).append(light("/шт. ›", WHITE))
+        val end = if (entry.availability in INSPECT_ONLY) light("[Недоступно] ›", WHITE)
+            else price(entry.view.playerPayoutMinorPerUnit).append(light("/шт. ›", WHITE))
+        return layout.order(group, light(plainName(entry.view), WHITE), light(buyer, sourceColor(group)), end)
     }
 
     private fun inventoryAmount(view: ResourceContractPlayerView, amount: Int): String =
@@ -344,14 +338,15 @@ object NpcContractsGui {
             )
         } else availabilityComponent(entry.view.contract.group, entry.availability)
         return tooltip(
+            light(plainName(entry.view), WHITE),
+            availabilityComponent(entry.view.contract.group, ContractBookAvailability.ORIGIN_REQUIRED),
+            null,
             light("В инвентаре: ${inventoryAmount(entry.view, entry.available)}", BODY_COLOR),
             if (selection.canSubmit) light("Можно сдать: ${selection.minimum}–${selection.maximum} шт.", SUCCESS_COLOR)
             else light("Минимум: ${selection.minimum} шт.", WARM_COLOR),
+            status.takeUnless { entry.availability == ContractBookAvailability.ORIGIN_REQUIRED },
             null,
-            light("Цена: ", BODY_COLOR).append(price(entry.view.playerPayoutMinorPerUnit)),
-            availabilityComponent(entry.view.contract.group, ContractBookAvailability.ORIGIN_REQUIRED)
-                .takeUnless { entry.availability == ContractBookAvailability.ORIGIN_REQUIRED },
-            status,
+            light("Цена за штуку: ", BODY_COLOR).append(price(entry.view.playerPayoutMinorPerUnit)),
             light("Сдано всего: ${entry.view.contract.acceptedQuantity} / ${entry.view.contract.targetQuantity} шт.", BODY_COLOR),
             light("Вы сдали: ${entry.view.playerAcceptedQuantity} шт.", BODY_COLOR),
             light("Приём до: ${formatDeadline(entry.view.contract.windowEndsAt)}", PAGE_COLOR),
@@ -379,8 +374,10 @@ object NpcContractsGui {
         val trackingTarget = trackingTarget(view, selection)
         val canTrack = tracking != null && trackingTarget != null
         var selectedForReopen = selection.selected.takeIf { selection.canSubmit } ?: requestedQuantity
+        val layout = ContractBookLayout(player)
+        val title = light(plainName(view), sourceColor(group)).decorate(TextDecoration.BOLD)
         val rows = listOf(
-            dialogText(group, "labels.resource", "<#e8dfd2>Ресурс") to light(plainName(view), WHITE),
+            dialogText(group, "labels.price", "<#e8dfd2>Цена за штуку") to price(view.playerPayoutMinorPerUnit),
             dialogText(group, "labels.inventory", "<#e8dfd2>В инвентаре") to light(inventoryAmount(view, available), WHITE),
             dialogText(
                 group,
@@ -390,72 +387,52 @@ object NpcContractsGui {
                 light("${selection.minimum}–${selection.maximum} шт.", SUCCESS_COLOR)
             } else light("${selection.minimum} шт.", ERROR_COLOR),
             dialogText(group, "labels.personal-left", "<#e8dfd2>Личный лимит") to light("${view.playerRemainingQuantity} шт.", WHITE),
-            dialogText(group, "labels.price", "<#e8dfd2>Цена за штуку") to price(view.playerPayoutMinorPerUnit),
             dialogText(group, "labels.deadline", "<#e8dfd2>Приём до") to light(formatDeadline(view.contract.windowEndsAt), PAGE_COLOR),
         )
-        val body = mutableListOf(
-            PaperDialogBody(if (!originAllowed) availabilityComponent(group, ContractBookAvailability.ORIGIN_REQUIRED) else dialogText(
-                group,
-                "detail.intro",
-                "<#e8dfd2>Выберите количество ползунком. Точная выплата появится после проверки условий.",
-            ), BODY_WIDTH),
-            PaperDialogBody(dialogText(group, "detail.purpose", "<#e8dfd2>Ресурсы для поселения."), BODY_WIDTH),
-            DialogTables.body(rows, frame = DialogTables.Frame.LEGENDARY, width = TABLE_WIDTH,
-                columns = DialogTables.Columns.BALANCED),
+        val location = if (!originAllowed) availabilityComponent(group, ContractBookAvailability.ORIGIN_REQUIRED) else dialogText(
+            group, "detail.intro", "<#e8dfd2>Выберите количество ползунком. Точная выплата появится после проверки условий.",
         )
-        notice?.let { body += PaperDialogBody(it, BODY_WIDTH) }
-        if (availability != ContractBookAvailability.READY && availability != ContractBookAvailability.ORIGIN_REQUIRED) {
-            body += PaperDialogBody(availabilityComponent(group, availability), BODY_WIDTH)
+        val purpose = dialogText(group, "detail.purpose", if (group == "food_orders")
+            "<#e8dfd2>В меню Матео выберите <#ffb277>«Сдать продукты»<#e8dfd2>." else "<#e8dfd2>Ресурсы для поселения.")
+        val restriction = when (availability) {
+            ContractBookAvailability.READY, ContractBookAvailability.ORIGIN_REQUIRED -> null
+            else -> availabilityComponent(group, availability)
         }
         val buttons = mutableListOf<PaperDialogButton>()
-        buttons += PaperDialogButton(
+        if (availability == ContractBookAvailability.READY) buttons += layout.icon(PaperDialogButton(
             action("continue"),
-            if (availability == ContractBookAvailability.READY) {
-                dialogText(group, "buttons.continue", "<#f4d87a>Проверить сдачу ›")
-            } else dialogText(group, "buttons.unavailable", "<#ffffff>[Недоступно] Сдать ресурсы"),
-            if (availability == ContractBookAvailability.READY) {
-                tooltip(dialogText(group, "detail.continue-tooltip", "<#e8dfd2>Проверить выбранное количество и точную выплату."))
-            } else tooltip(availabilityComponent(group, availability)),
-            width = BUTTON_WIDTH,
+            dialogText(group, "buttons.continue", "<#f4d87a>Проверить сдачу ›"),
+            tooltip(dialogText(group, "detail.continue-tooltip", "<#e8dfd2>Проверить выбранное количество и точную выплату.")),
+            width = ACTION_WIDTH,
         ) { context ->
-            if (availability == ContractBookAvailability.READY) {
-                val value = context.number(QUANTITY_INPUT)
-                ContractDialogRules.quantity(value, selection)?.let { selectedForReopen = it }
-                prepareConfirmation(context.player, browseGroup, contractId, value)
-            } else showDetail(context.player, browseGroup, contractId, requestedQuantity, availabilityComponent(group, availability))
-        }
-        buttons += PaperDialogButton(
+            val value = context.number(QUANTITY_INPUT)
+            ContractDialogRules.quantity(value, selection)?.let { selectedForReopen = it }
+            prepareConfirmation(context.player, browseGroup, contractId, value)
+        }, ContractBookLayout.CONFIRM)
+        if (status != null || canTrack) buttons += layout.icon(PaperDialogButton(
             action("tracking"),
-            when {
-                status != null -> dialogText(group, "buttons.tracked", "<#9bd48d>✔ Отслеживается")
-                canTrack -> dialogText(group, "buttons.track", "<#ffffff>○ Отслеживать")
-                else -> dialogText(group, "buttons.track-unavailable", "<#ffffff>[Недоступно] Отслеживать")
-            },
-            when {
-                status != null -> tooltip(
-                    light(if (PaperContractItems.available(view.contract.itemKey)) "Цель: ${status.currentQuantity}/${status.targetQuantity} шт."
-                        else "Цель: ${status.targetQuantity} шт.", SUCCESS_COLOR),
-                    dialogText(group, "tracking.stop-tooltip", "<#e8dfd2>Нажмите, чтобы перестать отслеживать."),
-                )
-                canTrack -> tooltip(
-                    light("Цель: $trackingTarget шт.", WHITE),
-                    dialogText(group, "tracking.start-tooltip", "<#e8dfd2>Показывать прогресс сбора в HUD."),
-                )
-                else -> tooltip(dialogText(group, "tracking.unavailable-tooltip", "<#ff6b61>Для этого заказа нельзя поставить цель."))
-            },
-            width = BUTTON_WIDTH,
+            if (status != null) dialogText(group, "buttons.tracked", "<#9bd48d>✔ Отслеживается")
+            else dialogText(group, "buttons.track", "<#ffffff>○ Отслеживать"),
+            if (status != null) tooltip(
+                light(if (PaperContractItems.available(view.contract.itemKey)) "Цель: ${status.currentQuantity}/${status.targetQuantity} шт."
+                    else "Цель: ${status.targetQuantity} шт.", SUCCESS_COLOR),
+                dialogText(group, "tracking.stop-tooltip", "<#e8dfd2>Нажмите, чтобы перестать отслеживать."),
+            ) else tooltip(
+                light("Цель: $trackingTarget шт.", WHITE),
+                dialogText(group, "tracking.start-tooltip", "<#e8dfd2>Показывать прогресс сбора в HUD."),
+            ),
+            width = ACTION_WIDTH,
         ) { context ->
-            if (status != null || canTrack) {
-                val value = context.number(QUANTITY_INPUT)
-                ContractDialogRules.quantity(value, selection)?.let { selectedForReopen = it }
-                toggleTracking(context.player, browseGroup, contractId, value)
-            } else showDetail(context.player, browseGroup, contractId, requestedQuantity)
-        }
+            val value = context.number(QUANTITY_INPUT)
+            ContractDialogRules.quantity(value, selection)?.let { selectedForReopen = it }
+            toggleTracking(context.player, browseGroup, contractId, value)
+        }, ContractBookLayout.TRACK)
         val screen = PaperDialogScreen(
             id = "contracts.detail",
-            title = light(plainName(view), sourceColor(group)).decorate(TextDecoration.BOLD),
-            body = body,
-            numberInputs = if (selection.canSubmit) listOf(PaperDialogNumberRangeInput(
+            title = layout.heading(title),
+            externalTitle = title,
+            body = listOf(layout.detail(rows, location, purpose, restriction, notice)),
+            numberInputs = if (selection.canSubmit && buttons.isNotEmpty()) listOf(PaperDialogNumberRangeInput(
                 id = QUANTITY_INPUT,
                 label = dialogText(group, "detail.quantity-label", "<#ffffff>Количество"),
                 start = selection.minimum.toFloat(),
@@ -501,6 +478,7 @@ object NpcContractsGui {
         quote: ContractSubmissionQuote,
     ) {
         val group = view.contract.group
+        val layout = ContractBookLayout(player)
         val rows = listOf(
             dialogText(group, "labels.resource", "<#e8dfd2>Ресурс") to light(plainName(view), WHITE),
             dialogText(group, "labels.selected", "<#e8dfd2>Сдать") to light("${quote.quantity} шт.", WHITE),
@@ -514,23 +492,20 @@ object NpcContractsGui {
             title = dialogText(group, "confirm.title", "<#f4d87a><bold>Подтверждение сдачи"),
             body = listOf(
                 PaperDialogBody(dialogText(group, "confirm.intro", "<#e8dfd2>Проверьте точное количество и выплату. Перед сдачей условия будут сверены ещё раз."), BODY_WIDTH),
-                DialogTables.filledBody(
-                    rows = rows.map { (label, value) -> listOf(label, value) },
-                    headers = null, width = TABLE_WIDTH, columnWeights = listOf(1, 1),
-                ),
+                layout.facts(rows),
             ),
-            buttons = listOf(PaperDialogButton(
+            buttons = listOf(layout.icon(PaperDialogButton(
                 action("submit"),
                 dialogText(
                     group,
                     "buttons.submit",
                     "<#9bd48d>Сдать <quantity> шт. · <payout><#ffffff>💰",
                     "quantity" to light(quote.quantity.toString(), SUCCESS_COLOR),
-                    "payout" to light(formatContractMoney(quote.payoutMinor), TRADE_COLOR),
+                    "payout" to light(formatContractMoney(quote.payoutMinor).replace('.', ','), TRADE_COLOR),
                 ),
                 tooltip(dialogText(group, "confirm.submit-tooltip", "<#e8dfd2>Предметы и выплата будут обработаны одной защищённой операцией.")),
-                width = BUTTON_WIDTH,
-            ) { submitConfirmed(it.player, browseGroup, quote) }),
+                width = BODY_WIDTH,
+            ) { submitConfirmed(it.player, browseGroup, quote) }, ContractBookLayout.CONFIRM)),
             columns = 1,
         )
         showDialog(player, screen) {
@@ -784,8 +759,11 @@ object NpcContractsGui {
 
     private fun tooltip(vararg lines: Component?): Component {
         var result = Component.newline()
+        var blank = false
         lines.forEach { line ->
-            if (line != null) result = result.append(light("  ", BODY_COLOR)).append(line)
+            if (line == null && blank) return@forEach
+            blank = line == null
+            if (line != null) result = result.append(line)
             result = result.append(Component.newline())
         }
         return result
@@ -798,7 +776,7 @@ object NpcContractsGui {
         Component.text(value, color).decoration(TextDecoration.ITALIC, false)
 
     private fun price(amountMinor: Long): Component =
-        light(formatContractMoney(amountMinor), TRADE_COLOR).append(light("💰", WHITE))
+        light(formatContractMoney(amountMinor).replace('.', ','), TRADE_COLOR).append(light("💰", WHITE))
 
     private fun sourceColor(group: String): TextColor = when (group) {
         "bank_orders" -> TRADE_COLOR
@@ -820,10 +798,9 @@ object NpcContractsGui {
 
     private val QUANTITY_INPUT = PaperDialogInputId.of("quantity")
     private const val PAGE_SIZE = 6
-    private const val BODY_WIDTH = 320
-    private const val TABLE_WIDTH = 380
-    private const val BUTTON_WIDTH = 320
-    private const val HALF_BUTTON_WIDTH = 158
+    private const val BODY_WIDTH = ContractBookLayout.WIDTH
+    private const val ACTION_WIDTH = 186
+    private const val HALF_BUTTON_WIDTH = 149
     private val SOURCES = listOf("bank_orders", "forge_orders", "guild_orders", "food_orders", "all")
     private val WHITE = TextColor.color(0xFFFFFF)
     private val BODY_COLOR = TextColor.color(0xE8DFD2)

@@ -15,6 +15,7 @@ import net.citizensnpcs.api.npc.MetadataStore
 import net.citizensnpcs.api.npc.NPC
 import net.citizensnpcs.api.npc.NPCRegistry
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.ComponentIteratorType
 import net.kyori.adventure.text.TranslatableComponent
 import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.format.TextDecoration
@@ -26,12 +27,15 @@ import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryType
+import org.bukkit.event.player.PlayerResourcePackStatusEvent.Status
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.java.JavaPlugin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockbukkit.mockbukkit.ServerMock
+import org.mockbukkit.mockbukkit.entity.PlayerMock
 import ru.arc.config.ConfigManager
 import ru.arc.contracts.api.ArcContractsHostConfiguration
 import ru.arc.core.PaperArcRuntime
@@ -39,14 +43,22 @@ import ru.arc.core.Tasks
 import ru.arc.paper.playerstate.NativePaperPlayerDataPersistence
 import ru.arc.paper.player.PaperOfflinePlayerData
 import ru.arc.paper.testing.MockBukkitTestRuntime
+import ru.arc.paper.menu.DialogHeading
+import ru.arc.paper.menu.DialogTextLayout
 import ru.arc.paper.menu.PaperDialogClickContext
 import ru.arc.paper.menu.PaperDialogScreen
+import ru.arc.paper.redis.PaperRedisClient
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Comparator
 import java.util.concurrent.CompletableFuture
 
 class NpcContractDepositGuiTest {
+    private class BookReader(server: ServerMock) : PlayerMock(server, "Reader") {
+        var pack: Status? = Status.DECLINED
+        override fun getResourcePackStatus() = pack
+    }
+
     private lateinit var paper: MockBukkitTestRuntime
     private lateinit var plugin: JavaPlugin
     private lateinit var dataRoot: Path
@@ -225,7 +237,7 @@ class NpcContractDepositGuiTest {
 
     @Test
     fun `catalog pages show whole book counts and navigate only to existing order ranges`() {
-        val player = server.addPlayer("Reader")
+        val player = BookReader(server).also { server.addPlayer(it) }
         val plain = PlainTextComponentSerializer.plainText()
         val context = mockk<PaperDialogClickContext>()
         every { context.player } returns player
@@ -258,11 +270,11 @@ class NpcContractDepositGuiTest {
                 exportContractDialog("catalog-$page", screen)
                 val header = plain.serialize(screen.body.single().text)
                 val facts = header.substringBefore("Страница")
-                listOf("Заказов", "Товар собран", "Можно сдать", "23").all { it in facts } shouldBe true
+                listOf("Заказов", "Собрано", "Можно сдать", "23").all { it in facts } shouldBe true
                 facts.filter(Char::isDigit) shouldBe "2300"
                 header.contains("Страница $page из 4") shouldBe true
                 screen.buttons.filter { it.id.value.startsWith("contracts_order_") }.map { plain.serialize(it.label) } shouldBe
-                    names.chunked(6)[page - 1].map { "$it ›" }
+                    names.chunked(6)[page - 1].map { "$it · Матео · 1💰/шт. ›" }
                 ids().filterNot { it.startsWith("order_") } shouldBe listOfNotNull(
                     "previous".takeIf { page > 1 }, "next".takeIf { page < 4 },
                 )
@@ -305,8 +317,104 @@ class NpcContractDepositGuiTest {
     }
 
     @Test
+    fun `book keeps personal prices and remote access with or without the pack`() {
+        val player = BookReader(server).also { server.addPlayer(it) }
+        val plain = PlainTextComponentSerializer.plainText()
+        val screens = mutableListOf<PaperDialogScreen>()
+        val context = mockk<PaperDialogClickContext>()
+        every { context.player } returns player
+        val redis = mockk<PaperRedisClient>()
+        every { redis.loadMapEntries(any(), player.uniqueId.toString()) } returns CompletableFuture.completedFuture(listOf(null))
+        fun order(id: String, name: String, group: String, price: Long, cap: Long = 128): ResourceContractPlayerView {
+            val view = foodOrder(cap, id, "minecraft:cod", name, 128)
+            return view.copy(
+                contract = view.contract.copy(group = group, windowEndsAt = ContractRotation.weekStart(System.currentTimeMillis()) + 604_800_000L),
+                playerPayoutMinorPerUnit = price,
+            )
+        }
+        val orders = listOf(
+            order("iron", "Железная руда", "forge_orders", 750),
+            order("book", "Книги с пером", "bank_orders", 1125),
+            order("slate", "Колотый глубинный сланец", "guild_orders", 40),
+            order("cod", "Сырая треска", "food_orders", 120),
+            order("gold", "Золотые слитки", "bank_orders", 10000),
+            order("wheat", "Пшеница для кухни", "food_orders", 160, 0),
+            order("apples", "Свежие яблоки", "food_orders", 250),
+        )
+        fun button(id: String) = screens.last().buttons.single { it.id.value == "contracts_$id" }
+        fun body() = screens.last().body.joinToString("\n") { plain.serialize(it.text) }
+        fun checkIcons() = screens.last().buttons.forEach { button ->
+            button.label.iterable(ComponentIteratorType.DEPTH_FIRST).count { it.font()?.asString() == "arc:dialog_button_icons" } shouldBe 1
+        }
+        mockkObject(ContractsMenus, PaperOfflinePlayerData.Companion)
+        mockkStatic(ContractsManager::class)
+        try {
+            every { PaperOfflinePlayerData.capture(server) } returns PaperOfflinePlayerData(dataRoot)
+            every { ContractsMenus.beginDialogFlow(player) } returns Unit
+            every { ContractsMenus.openDialog(player, any(), any(), any()) } answers { screens += secondArg<PaperDialogScreen>() }
+            every { ContractsManager.currentPlayerViews(player.uniqueId, null, any(), any()) } returns orders
+            ContractsRuntime.replaceRedis(redis)
+            NpcContractsGui.start()
+            player.pack = Status.SUCCESSFULLY_LOADED
+            NpcContractsGui.openSources(player)
+            checkIcons()
+            exportContractDialog("sources", screens.last())
+            button("source_all").onClick.handle(context)
+            screens.last().columns shouldBe 1
+            checkIcons()
+            plain.serialize(screens.last().externalTitle) shouldBe "Все заказы"
+            screens.last().title.children().first() shouldBe DialogTextLayout.spacing.padding(30)
+            screens.last().title.iterable(ComponentIteratorType.DEPTH_FIRST).single { it.font() == DialogHeading.H2.font }
+                .hasDecoration(TextDecoration.BOLD) shouldBe false
+            plain.serialize(button("order_1").label).contains("11,25💰/шт. ›") shouldBe true
+            plain.serialize(button("order_2").label).contains("Колотый глубинный сланец") shouldBe true
+            plain.serialize(button("order_5").label).contains("[Недоступно]") shouldBe true
+            val tip = plain.serialize(button("order_1").tooltip)
+            tip.lines().none { it.startsWith(" ") } shouldBe true
+            tip.contains("\n\nВ инвентаре") shouldBe true
+            exportContractDialog("book", screens.last())
+            button("next").onClick.handle(context)
+            checkIcons()
+            exportContractDialog("book-last", screens.last())
+            button("previous").onClick.handle(context)
+            button("order_3").onClick.handle(context)
+            screens.last().id shouldBe "contracts.detail"
+            screens.last().buttons.map { it.id.value } shouldBe listOf("contracts_tracking")
+            checkIcons()
+            body().contains("Сдать продукты") shouldBe true
+            body().contains("1,2💰") shouldBe true
+            body().contains("ПКМ") shouldBe false
+            exportContractDialog("detail", screens.last())
+            NpcContractsGui.openDetail(player, "food_orders", "wheat")
+            screens.last().buttons.isEmpty() shouldBe true
+            body().contains("лимит по заказу исчерпан") shouldBe true
+            exportContractDialog("detail-capped", screens.last())
+            player.addAttachment(plugin, "arc.apply-rp", true)
+            player.pack = null
+            NpcContractsGui.openList(player)
+            checkIcons()
+            player.pack = Status.DECLINED
+            NpcContractsGui.openList(player)
+            screens.last().title shouldBe screens.last().externalTitle
+            plain.serialize(button("order_1").label) shouldBe "Книги с пером · Артур · 11,25💰/шт. ›"
+            exportContractDialog("book-plain", screens.last())
+            button("order_1").onClick.handle(context)
+            body().contains("11,25💰") shouldBe true
+            body().codePoints().noneMatch { Character.getType(it) == Character.PRIVATE_USE.toInt() } shouldBe true
+            exportContractDialog("detail-plain", screens.last())
+            ContractOriginGate.canSubmit(player, "bank_orders") shouldBe false
+            verify(exactly = 0) { ContractsManager.submit(any(), any(), isNull(), isNull()) }
+        } finally {
+            NpcContractsGui.shutdown()
+            ContractsRuntime.replaceRedis(null)
+            unmockkStatic(ContractsManager::class)
+            unmockkObject(ContractsMenus, PaperOfflinePlayerData.Companion)
+        }
+    }
+
+    @Test
     fun `hand search follows plain item rules and rechecks the order without opening a remote desk`() {
-        val player = server.addPlayer("Reader")
+        val player = BookReader(server).also { server.addPlayer(it) }
         val plain = PlainTextComponentSerializer.plainText()
         val context = mockk<PaperDialogClickContext>()
         every { context.player } returns player
@@ -358,6 +466,8 @@ class NpcContractDepositGuiTest {
             press("hand")
             screens.last().buttons.map { plain.serialize(it.label) } shouldBe
                 listOf("Сырая треска · Матео · 1💰/шт. ›", "Любая сырая рыба · Матео · 1💰/шт. ›", "Все заказы ›")
+            player.pack = Status.SUCCESSFULLY_LOADED
+            NpcContractsGui.openHand(player)
             exportContractDialog("hand-fish", screens.last())
             screens.last().body.single().text.containsTranslation(Material.COD.translationKey()) shouldBe true
             plain.serialize(screens.last().buttons.first().tooltip).contains("Матео") shouldBe true
@@ -366,6 +476,7 @@ class NpcContractDepositGuiTest {
             body().contains("Матео в баре на спавне") shouldBe true
             body().contains("Сдать продукты") shouldBe true
             exportContractDialog("hand-detail", screens.last())
+            player.pack = Status.DECLINED
             player.inventory.itemInMainHand shouldBe ItemStack(Material.COD, 3)
             commands.execute(player, arrayOf("hand"))
             orders = listOf(cod.copy(contract = cod.contract.copy(windowStartsAt = 2_000)))
