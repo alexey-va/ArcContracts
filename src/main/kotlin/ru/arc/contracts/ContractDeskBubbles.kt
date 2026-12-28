@@ -43,8 +43,9 @@ internal fun deskActor(npc: NPC?): LivingEntity? {
     }
 }
 
-// Arthur has just one name line. Use the Citizens UUID, which survives respawns and display renames.
-internal fun deskHeadGap(npcUuid: UUID) = if (npcUuid == ARTHUR_UUID) .82f else ContractRequestBubble.HEAD_GAP
+// Arthur's alcove narrows above his single name line. Citizens keeps this UUID across respawns and renames.
+internal fun deskBubbleLayout(npcUuid: UUID) =
+    if (npcUuid == ARTHUR_UUID) DeskBubbleLayout.COMPACT else DeskBubbleLayout.STANDARD
 
 /** Minecraft yaw points south at zero. Share a sheet only for identical packet angles. */
 internal fun deskFacing(dx: Double, dz: Double): Float? {
@@ -276,7 +277,7 @@ internal class RequestDesk(
     }
 
     private val visits = mutableMapOf<UUID, Visit>()
-    private val headGap = deskHeadGap(npcUuid)
+    private val layout = deskBubbleLayout(npcUuid)
     private val center = carrier.location
     private val sheets = mutableMapOf<Float, Sheet>()
     var groups = 0
@@ -320,9 +321,9 @@ internal class RequestDesk(
 
     private fun visible(player: Player): Boolean {
         center.x = carrier.x
-        center.y = carrier.y + carrier.height + headGap + ContractRequestBubble.CENTRE_Y
+        center.y = carrier.y + carrier.height + layout.centreY
         center.z = carrier.z
-        return sight.detail(player, center, 1.8) != VisualDetail.HIDDEN
+        return sight.detail(player, center, layout.sightRadius) != VisualDetail.HIDDEN
     }
 
     private inner class Sheet(heading: Float) : AutoCloseable {
@@ -333,7 +334,7 @@ internal class RequestDesk(
             player.uniqueId in viewers && inView(player.x - carrier.x, player.z - carrier.z) && visible(player)
         }
         val bubble = ContractRequestBubble(
-            displays, carrier.location.apply { yaw = heading; pitch = 0f }, audience, carrier, headGap,
+            displays, carrier.location.apply { yaw = heading; pitch = 0f }, audience, carrier, layout,
         )
 
         fun inView(dx: Double, dz: Double) = inFront(dx, dz, normalX, normalZ)

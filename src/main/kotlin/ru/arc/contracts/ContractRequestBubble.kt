@@ -23,13 +23,21 @@ import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.paper.menu.DialogTextLayout
 import java.util.UUID
 
+/** Passenger-local centre above the head. All parts scale around this point, including the tail and item. */
+internal enum class DeskBubbleLayout(val scale: Float, val centreY: Float) {
+    STANDARD(1f, 2f),
+    COMPACT(.42f, .84f);
+
+    val sightRadius = 1.8 * scale
+}
+
 /** One fixed sheet per viewing angle. The shared audience must be gated by the viewers returned by [setPages]. */
 internal class ContractRequestBubble(
     private val displays: PaperPacketDisplays,
     anchor: Location,
     private val audience: PacketDisplayAudienceGroup,
     private val carrier: LivingEntity,
-    private val headGap: Float = HEAD_GAP,
+    private val layout: DeskBubbleLayout = DeskBubbleLayout.STANDARD,
 ) : AutoCloseable {
     private val origin = anchor.clone().apply { pitch = 0f }
     private var passengerOrigin = Vector()
@@ -101,7 +109,7 @@ internal class ContractRequestBubble(
             }
             items = reconcile(items, stock, { key ->
                 displays.spawnItem(origin, models.getValue(key)).apply {
-                    place(pose(ICON_X, CENTRE_Y, .018f, ICON_SIZE, ICON_SIZE, icon = true), restricted = true)
+                    place(pose(ICON_X, 0f, .018f, ICON_SIZE, ICON_SIZE, icon = true), restricted = true)
                     itemDisplayTransform = ItemDisplay.ItemDisplayTransform.GUI
                 }
             }) { icon, _, key -> icon.itemStack = models.getValue(key) }
@@ -174,7 +182,7 @@ internal class ContractRequestBubble(
         // At 40 px/block, the 1.78 block caption, .16 gap and .72 model share one centre.
         val height = (title.scale * 1.20f).coerceIn(1.38f, 2.40f)
         val centre = if (title.inline) -.44f else 0f
-        return pose(centre - title.scale / 80f, CENTRE_Y - height * 5.5f / 40f, .012f, title.scale, height)
+        return pose(centre - title.scale / 80f, -height * 5.5f / 40f, .012f, title.scale, height)
     }
 
     private fun sheet() {
@@ -183,7 +191,7 @@ internal class ContractRequestBubble(
         band(3.11f, .80f, -.008f, PAPER)
         band(3.31f, .60f, 0f, PAPER)
         displays.spawnText(origin, TAIL).apply {
-            place(pose(.07f - 3.85f / 80f, CENTRE_Y - .805f, -.012f, 3.85f, 2f))
+            place(pose(.07f - 3.85f / 80f, -.805f, -.012f, 3.85f, 2f))
             isShadowed = true
             backgroundColor = CLEAR
         }
@@ -192,7 +200,7 @@ internal class ContractRequestBubble(
     private fun band(width: Float, height: Float, depth: Float, color: Color) {
         // A space has a 5 × 10 px backdrop at 40 px/block, centred half a pixel to the right.
         displays.spawnText(origin, Component.space()).apply {
-            place(pose(-width / 10f, CENTRE_Y - height / 2f, depth, width * 8f, height * 4f))
+            place(pose(-width / 10f, -height / 2f, depth, width * 8f, height * 4f))
             backgroundColor = color
         }
     }
@@ -210,9 +218,9 @@ internal class ContractRequestBubble(
 
     private fun pose(x: Float, y: Float, z: Float, width: Float, height: Float, icon: Boolean = false) =
         Transformation(
-            Vector3f(x, y + headGap, z),
+            Vector3f(x, y, z).mul(layout.scale).add(0f, layout.centreY, 0f),
             Quaternionf(),
-            Vector3f(width, height, if (icon) .02f else 1f),
+            Vector3f(width, height, if (icon) .02f else 1f).mul(layout.scale),
             // Cancel ItemDisplay's native Y half-turn. Keep each item's own GUI pose.
             if (icon) Quaternionf(0f, 1f, 0f, 0f) else Quaternionf(),
         )
@@ -232,11 +240,9 @@ internal class ContractRequestBubble(
     }
 
     companion object {
-        const val HEAD_GAP = 1.54f
         const val MAX_LINE_WIDTH = 108
         const val MAX_ITEM_LINE_WIDTH = 70
         private const val MAX_REVOKED = 32
-        const val CENTRE_Y = .46f
         private const val ICON_X = .97f
         private const val ICON_SIZE = .72f
         private val EDGE = Color.fromRGB(0x452C2C)

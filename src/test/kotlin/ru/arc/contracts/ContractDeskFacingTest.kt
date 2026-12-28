@@ -57,9 +57,9 @@ class ContractDeskFacingTest {
         desk.reconcile(pages(alice, bob, claire), 20) shouldBe setOf(alice.uniqueId, bob.uniqueId, claire.uniqueId)
         groups.size shouldBe 2
         // The visibility probe and each independently facing rim share the same centre above the head.
-        verify { sight.detail(alice, match { abs(it.y - 63.08) < .001 }, 1.8) }
+        verify { sight.detail(alice, match { abs(it.y - 62.64) < .001 }, match { abs(it - .756) < .001 }) }
         for (rim in layers.distinctBy { it.first.yaw }.map { it.second }) {
-            verify { rim.transformation = match { abs(it.translation.y + it.scale.y / 8 - 1.28f) < .001f } }
+            verify { rim.transformation = match { abs(it.translation.y + it.scale.y / 8 - .84f) < .001f } }
         }
         layers.map { it.first.yaw }.toSet() shouldBe setOf(-90f, 90f)
         layers.forEach { (at, display) ->

@@ -21,6 +21,7 @@ import org.bukkit.entity.Villager
 import org.bukkit.inventory.ItemStack
 import org.bukkit.util.Transformation
 import org.bukkit.util.Vector
+import org.joml.Vector3f
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import ru.arc.paper.display.PacketDisplayAudienceGroup
@@ -30,6 +31,7 @@ import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.paper.menu.DialogTextLayout
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.tan
 
 class ContractRequestBubbleTest {
     private val alex = UUID(0, 1)
@@ -42,30 +44,53 @@ class ContractRequestBubbleTest {
     private val sheetParts = 4
 
     @Test
-    fun `only Arthur has a lower sheet with room for his name beneath the tail`() {
+    fun `only Arthur scales the whole sheet around its centre including both kinds of caption and the item`() {
         val arthur = UUID.fromString("c46e56ea-96f7-4770-8f71-c9ed234ba01b")
         for (other in listOf(
             "9b6b7f2c-65c1-458b-ad81-f77a7852943f", // Mila
             "e4daaf8c-a028-4e7e-9ba6-d762160b93a9", // Grigory
             "e9792fe9-a43c-41fd-bdb9-d18d579ce211", // Mateo
-        )) deskHeadGap(UUID.fromString(other)) shouldBe 1.54f
-        with(Stage()) {
-            val sheet = ContractRequestBubble(renderer, anchor, audience, carrier, deskHeadGap(arthur))
-            val pages = mapOf(coal to mapOf(alex to "В палату бы"), speech to mapOf(mira to "Сверим по книге?"))
-            sheet.setPages(pages) { sample } shouldBe setOf(alex, mira)
-            for (band in transforms.take(3)) {
-                (abs(band.translation.y + band.scale.y / 8 - 1.28f) < .001f) shouldBe true
+        )) deskBubbleLayout(UUID.fromString(other)) shouldBe DeskBubbleLayout.STANDARD
+        val pages = mapOf(coal to mapOf(alex to "В палату бы"), speech to mapOf(mira to "Сверим по книге?"))
+        fun poses(stage: Stage) = with(stage) {
+            bubble.setPages(pages) { sample } shouldBe setOf(alex, mira)
+            transforms.size shouldBe sheetParts + 2
+            transforms + itemTransforms.single()
+        }
+        val standard = poses(Stage())
+        val compact = poses(Stage(deskBubbleLayout(arthur)))
+        (abs(standard.first().scale.x / 8 - 3.40f) < .001f) shouldBe true
+        (abs(standard.last().translation.y - 2f) < .001f) shouldBe true
+        for ((full, small) in standard.zip(compact)) {
+            val position = Vector3f(full.translation).sub(0f, 2f, 0f).mul(.42f).add(0f, .84f, 0f)
+            (small.translation.distance(position) < .001f) shouldBe true
+            (small.scale.distance(Vector3f(full.scale).mul(.42f)) < .001f) shouldBe true
+            small.rightRotation shouldBe full.rightRotation
+        }
+    }
+
+    @Test
+    fun `Arthur's sheet fits under the lintel above his name at the travel point and on approach`() {
+        with(Stage(DeskBubbleLayout.COMPACT)) {
+            bubble.setPages(mapOf(speech to mapOf(alex to "Дай найду печать."))) { error("no item") }
+            val rim = transforms.first()
+            val halfWidth = rim.scale.x / 16
+            val top = 72.0 + 1.8 + rim.translation.y + rim.scale.y / 4
+            (top < 75.0) shouldBe true
+            (halfWidth * 2 in 1.35f..1.46f) shouldBe true
+            for (distance in listOf(2.0, 3.14, 4.0)) {
+                // Level view from y=73.62, 70-degree vertical FOV. The post starts at x=-57, z=14.
+                val depth = distance - rim.translation.z
+                (top - 73.62 < depth * tan(Math.toRadians(35.0))) shouldBe true
+                (halfWidth * (distance - 1.5) / depth < .5) shouldBe true
             }
             val tail = transforms[3]
             // The shadow reaches two native pixels above the tail origin. ARC draws the name at +.20.
             val shadow = tail.translation.y + tail.scale.y * 2 / 40
             val nameTop = .20f + .92f * 9 / 40
-            (shadow - nameTop in 0.12f..0.18f) shouldBe true
-            for (title in transforms.drop(sheetParts)) {
-                (abs(title.translation.y + title.scale.y * 5.5f / 40 - 1.28f) < .001f) shouldBe true
-            }
-            verify { icons.single().transformation = match { abs(it.translation.y - 1.28f) < .001f } }
-            sheet.close()
+            (shadow - nameTop in 0.12f..0.16f) shouldBe true
+            // Even the long aside keeps at least two screen pixels per font pixel at four blocks.
+            (transforms.last().scale.y / 40 * 420 / (4 * tan(Math.toRadians(35.0))) >= 2) shouldBe true
         }
     }
 
@@ -449,7 +474,7 @@ class ContractRequestBubbleTest {
         }
     }
 
-    private class Stage {
+    private class Stage(layout: DeskBubbleLayout = DeskBubbleLayout.STANDARD) {
         val renderer = mockk<PaperPacketDisplays>()
         val anchor = Location(null, 10.0, 72.0, 15.0, 60.923325f, -22f)
         val upright = anchor.clone().apply { pitch = 0f }
@@ -460,7 +485,8 @@ class ContractRequestBubbleTest {
         val labels = mutableListOf<PacketTextDisplay>()
         val transforms = mutableListOf<Transformation>()
         val icons = mutableListOf<PacketItemDisplay>()
-        val bubble = ContractRequestBubble(renderer, anchor, audience, carrier)
+        val itemTransforms = mutableListOf<Transformation>()
+        val bubble = ContractRequestBubble(renderer, anchor, audience, carrier, layout)
 
         init {
             every { renderer.spawnText(upright, capture(text)) } answers {
@@ -473,6 +499,7 @@ class ContractRequestBubbleTest {
                 var model = secondArg<ItemStack>()
                 mockk<PacketItemDisplay>(relaxUnitFun = true).also { display ->
                     icons.add(display)
+                    every { display.transformation = capture(itemTransforms) } returns Unit
                     every { display.itemStack } answers { model }
                     every { display.itemStack = any() } answers { model = firstArg() }
                 }
