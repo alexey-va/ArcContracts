@@ -22,6 +22,7 @@ import kotlin.math.sin
 
 private const val RANGE = 24.0
 private const val SWEEPS_PER_LINE = 3L
+private val MILA_UUID = UUID.fromString("9b6b7f2c-65c1-458b-ad81-f77a7852943f")
 private val ARTHUR_UUID = UUID.fromString("c46e56ea-96f7-4770-8f71-c9ed234ba01b")
 private typealias PendingPages = MutableMap<List<String>, MutableMap<UUID, String>>
 private val CLOSE_VIEW_COSINE_SQUARED = cos(Math.toRadians(55.0)).let { it * it }
@@ -43,9 +44,12 @@ internal fun deskActor(npc: NPC?): LivingEntity? {
     }
 }
 
-// Arthur's alcove narrows above his single name line. Citizens keeps this UUID across respawns and renames.
-internal fun deskBubbleLayout(npcUuid: UUID) =
-    if (npcUuid == ARTHUR_UUID) DeskBubbleLayout.COMPACT else DeskBubbleLayout.STANDARD
+// Citizens keeps these UUIDs across respawns and renames.
+internal fun deskBubbleLayout(npcUuid: UUID) = when (npcUuid) {
+    MILA_UUID -> DeskBubbleLayout.TURNING
+    ARTHUR_UUID -> DeskBubbleLayout.COMPACT // The alcove narrows above Arthur's name.
+    else -> DeskBubbleLayout.STANDARD
+}
 
 /** Minecraft yaw points south at zero. Share a sheet only for identical packet angles. */
 internal fun deskFacing(dx: Double, dz: Double): Float? {
@@ -265,7 +269,7 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
     }
 }
 
-/** A visit locks its heading at first sight, independently of other players and later speech beats. */
+/** A visit retains its first speech beat independently of other players and the sheet orientation. */
 internal class RequestDesk(
     private val displays: PaperPacketDisplays,
     val carrier: LivingEntity,
@@ -289,11 +293,11 @@ internal class RequestDesk(
     fun facing(player: Player, dx: Double, dz: Double): Float? {
         val visit = visits[player.uniqueId]
         if (visit != null) {
-            // Withdraw a sheet after the viewer has passed its edge. Never turn a visible sheet.
             return visit.yaw.takeIf { sheets.getValue(it).inView(dx, dz) }
         }
         if (!visible(player)) return null
-        return deskFacing(dx, dz)
+        // A single upright sheet faces every camera independently. Walking around it needs no new packets.
+        return if (layout == DeskBubbleLayout.TURNING) 0f else deskFacing(dx, dz)
     }
 
     fun reconcile(cards: Map<Float, Map<List<String>, Map<UUID, String>>>, sweep: Long): Set<UUID> {
@@ -337,7 +341,8 @@ internal class RequestDesk(
             displays, carrier.location.apply { yaw = heading; pitch = 0f }, audience, carrier, layout,
         )
 
-        fun inView(dx: Double, dz: Double) = inFront(dx, dz, normalX, normalZ)
+        fun inView(dx: Double, dz: Double) =
+            layout == DeskBubbleLayout.TURNING || inFront(dx, dz, normalX, normalZ)
 
         override fun close() {
             viewers = emptySet()

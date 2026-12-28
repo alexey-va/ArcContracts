@@ -24,14 +24,19 @@ import ru.arc.paper.menu.DialogTextLayout
 import java.util.UUID
 
 /** Passenger-local centre above the head. All parts scale around this point, including the tail and item. */
-internal enum class DeskBubbleLayout(val scale: Float, val centreY: Float) {
-    STANDARD(1f, 2f),
+internal enum class DeskBubbleLayout(
+    val scale: Float = 1f,
+    val centreY: Float = 2f,
+    val billboard: Display.Billboard = Display.Billboard.FIXED,
+) {
+    STANDARD,
+    TURNING(billboard = Display.Billboard.VERTICAL),
     COMPACT(.42f, .84f);
 
     val sightRadius = 1.8 * scale
 }
 
-/** One fixed sheet per viewing angle. The shared audience must be gated by the viewers returned by [setPages]. */
+/** A sheet shares its carrier and orientation. Only the viewers returned by [setPages] may see it. */
 internal class ContractRequestBubble(
     private val displays: PaperPacketDisplays,
     anchor: Location,
@@ -209,7 +214,8 @@ internal class ContractRequestBubble(
         parts += this
         if (restricted) isVisibleByDefault = false
         audienceGroup = audience
-        billboard = Display.Billboard.FIXED
+        // The client turns the whole local transform around the shared passenger point, including offsets.
+        billboard = layout.billboard
         brightness = Display.Brightness(15, 15)
         viewRange = .5f
         transformation = transform

@@ -46,8 +46,9 @@ class ContractRequestBubbleTest {
     @Test
     fun `only Arthur scales the whole sheet around its centre including both kinds of caption and the item`() {
         val arthur = UUID.fromString("c46e56ea-96f7-4770-8f71-c9ed234ba01b")
+        val mila = UUID.fromString("9b6b7f2c-65c1-458b-ad81-f77a7852943f")
+        deskBubbleLayout(mila) shouldBe DeskBubbleLayout.TURNING
         for (other in listOf(
-            "9b6b7f2c-65c1-458b-ad81-f77a7852943f", // Mila
             "e4daaf8c-a028-4e7e-9ba6-d762160b93a9", // Grigory
             "e9792fe9-a43c-41fd-bdb9-d18d579ce211", // Mateo
         )) deskBubbleLayout(UUID.fromString(other)) shouldBe DeskBubbleLayout.STANDARD
@@ -126,15 +127,18 @@ class ContractRequestBubbleTest {
     }
 
     @Test
-    fun `one fixed sheet rides the NPC and centres the verb and model together`() {
-        with(Stage()) {
+    fun `the verb and model share the same centre and orientation as the frame and tail`() {
+        for ((layout, mode) in listOf(
+            DeskBubbleLayout.STANDARD to Display.Billboard.FIXED,
+            DeskBubbleLayout.TURNING to Display.Billboard.VERTICAL,
+        )) with(Stage(layout)) {
             bubble.setPages(mapOf(coal to mapOf(alex to "Кузнице бы"))) { sample } shouldBe setOf(alex)
             text.map { (it as TextComponent).content() } shouldBe listOf(" ", " ", " ", "▼", "Кузнице бы")
             anchor.pitch shouldBe -22f
             verify(exactly = 0) { carrier.location }
             for (part in labels + icons) verify(exactly = 1) {
                 part.audienceGroup = audience
-                part.billboard = Display.Billboard.FIXED
+                part.billboard = mode
                 part.attachTo(carrier)
             }
             val (rim, face, sides, tail) = transforms
