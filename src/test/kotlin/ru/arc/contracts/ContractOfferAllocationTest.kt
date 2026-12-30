@@ -231,6 +231,26 @@ class ContractOfferAllocationTest {
         }
     }
 
+    @Test
+    fun `a golden tomato is manual even though its base item is an ordinary apple`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            withHarvest(paper) {
+                val produce = order("food", PaperContractItems.CUSTOM_HARVEST, 10, 250)
+                val orders = listOf(produce)
+                val rare = crop("customcrops:golden_tomato", 2)
+                val ordinary = crop("customcrops:tomato", 3)
+                val quality = crop("customcrops:tomato_golden_star", 4)
+                val inventory = listOf(ordinary, rare, quality)
+                val first = contractDeskFill(List(4) { null }, inventory, orders, "food_orders", now)
+                first.moved shouldBe 7
+                first.inventory.filterNotNull() shouldBe listOf(rare)
+                first.tray.filterNotNull() shouldBe listOf(ordinary, quality)
+                val manual = contractDeskFill(listOf(rare, null, null), listOf(ordinary, quality), orders, "food_orders", now)
+                ContractOfferPlanner.plan(manual.tray, orders, now).single().quantity shouldBe 9
+            }
+        }
+    }
+
     private fun fishOrders() = listOf(
         order("catch", PaperContractItems.ANY_RAW_FISH, 64, 125),
         order("cod", "minecraft:cod", 64, 100),

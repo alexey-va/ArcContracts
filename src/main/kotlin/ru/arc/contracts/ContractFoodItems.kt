@@ -38,6 +38,8 @@ internal class ContractFoodProvider(
 }
 
 internal object HarvestItems {
+    const val GOLDEN_TOMATO = "customcrops:golden_tomato"
+
     // ItemsAdder 4.0.18 exposes this flag before the registry exists. The 3.x API marks it deprecated.
     @Suppress("DEPRECATION")
     fun ready() = ItemsAdder.areItemsLoaded()
@@ -54,7 +56,7 @@ internal object HarvestItems {
             add("customcrops:${crop}_silver_star")
             add("customcrops:${crop}_golden_star")
         }
-        add("customcrops:golden_tomato")
+        add(GOLDEN_TOMATO)
     }
 
     fun order(stack: ItemStack): String? {

@@ -88,7 +88,11 @@ internal object PaperContractItems {
     private val manual = setOf(Material.GOLDEN_APPLE, Material.ENCHANTED_GOLDEN_APPLE, Material.GOLDEN_CARROT,
         Material.NETHERITE_INGOT, Material.NETHERITE_SCRAP)
 
-    fun manualOnly(stack: ItemStack): Boolean = stack.type in manual
+    // The rare tomato is an APPLE model, distinct from a regular gold-quality crop.
+    fun manualOnly(stack: ItemStack): Boolean = stack.type in manual ||
+        stack.type == Material.APPLE && stack.hasItemMeta() &&
+        harvest.read { HarvestItems.model(stack) } == HarvestItems.GOLDEN_TOMATO
+
     fun manualOnly(itemKey: String): Boolean = itemKey.startsWith("minecraft:") && material(itemKey) in manual
 
     private val harvest = ContractFoodProvider("ItemsAdder", "dev.lone.itemsadder.api.CustomStack") { HarvestItems.ready() }
