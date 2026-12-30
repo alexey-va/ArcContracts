@@ -17,19 +17,16 @@ internal object ContractOfferPlanner {
         stacks: List<ItemStack?>,
         orders: List<ResourceContractPlayerView>,
         now: Long = System.currentTimeMillis(),
+        catalogOrder: Boolean = false,
     ): List<ContractPlannedOffer> {
         val result = linkedMapOf<String, ContractPlannedOffer>()
-        val stock = linkedMapOf<String, Int>()
-        for (stack in stacks) {
-            val key = stack?.let(PaperContractItems::keyOf) ?: continue
-            stock[key] = (stock[key] ?: 0) + stack.amount
-        }
         var budget = orders.firstOrNull()?.weeklyBudgetMinor ?: return emptyList()
         val open = orders.filter {
             it.acceptsPlayer && it.contract.status == ContractStatus.OPEN.label &&
                 now in it.contract.windowStartsAt until it.contract.windowEndsAt &&
                 PaperContractItems.available(it.contract.itemKey)
         }
+        val stock = stockForPlan(stacks, open, catalogOrder)
         val original = open.associateBy { it.contract.id }
         // Keep the eligible alternatives for this material. The live desk's quote callback still runs only once.
         while (budget > 0) {
@@ -53,6 +50,28 @@ internal object ContractOfferPlanner {
             }
         }
         return result.values.toList()
+    }
+
+    private fun stockForPlan(
+        stacks: List<ItemStack?>,
+        orders: List<ResourceContractPlayerView>,
+        catalogOrder: Boolean,
+    ): MutableMap<String, Int> {
+        val totals = linkedMapOf<String, Int>()
+        for (stack in stacks) {
+            val key = stack?.let(PaperContractItems::keyOf) ?: continue
+            totals[key] = (totals[key] ?: 0) + stack.amount
+        }
+        // The physical tray follows the player's slots. For inventory suggestions, moving a
+        // stack to the front must not reassign the budget. Retain slot order within a family.
+        if (!catalogOrder) return totals
+        fun kind(key: String) = ContractItemFamilies.family(key) ?: key
+        val byKind = totals.entries.groupBy { kind(it.key) }
+        val ordered = linkedMapOf<String, Int>()
+        for (order in orders) {
+            for ((key, count) in byKind[kind(order.contract.itemKey)].orEmpty()) ordered[key] = count
+        }
+        return ordered
     }
 
     private fun ResourceContractPlayerView.after(previous: ContractPlannedOffer?, budget: Long): ResourceContractPlayerView? {

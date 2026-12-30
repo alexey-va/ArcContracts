@@ -37,11 +37,7 @@ internal class ContractDeskStorage(
         if (pending || recoveryOnly || !currentSession() || hasNonEmptyCursor() || !ContractOriginGate.canSubmit(player, group)) return 0
         val before = snapshot()
         val inventory = player.inventory.storageContents.toList()
-        // A manually staged rare item counts, but cannot crowd other goods out of a bulk fill.
-        val eligible = inventory.map { it?.takeUnless(PaperContractItems::manualOnly) }
-        val offers = deskFillOffers(before, eligible, orders, group)
-        if (offers.isEmpty()) return 0
-        val transfer = contractQuickFill(before, inventory, offers)
+        val transfer = contractDeskFill(before, inventory, orders, group)
         if (transfer.moved == 0 || !compareAndSet(before, transfer.tray)) return 0
         // Same main-thread commit boundary as a native Shift click. Never touch armor or the off hand.
         transfer.inventory.forEachIndexed { index, item ->

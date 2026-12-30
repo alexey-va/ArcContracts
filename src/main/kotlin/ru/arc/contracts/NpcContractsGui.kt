@@ -173,7 +173,9 @@ object NpcContractsGui {
 
     private fun plannedOffers(player: Player, orders: List<ResourceContractPlayerView>, now: Long): List<ContractPlannedOffer> {
         val buyers = ContractOriginGate.routes().values
-        return ContractOfferPlanner.plan(player.inventory.storageContents.toList(), orders.filter { it.contract.group in buyers }, now)
+        return ContractOfferPlanner.plan(
+            player.inventory.storageContents.toList(), orders.filter { it.contract.group in buyers }, now, catalogOrder = true,
+        )
     }
 
     // Survival is a read-only replica. Only the leader needs to have a local payment provider.

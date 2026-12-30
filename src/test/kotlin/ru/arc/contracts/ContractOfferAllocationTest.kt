@@ -28,22 +28,20 @@ class ContractOfferAllocationTest {
                 offers.map { it.payoutMinor } shouldBe listOf(142_896L, 18_310L)
                 offers.sumOf { it.payoutMinor } shouldBe 161_206L
                 val tray = List<ItemStack?>(3) { null }
-                val split = deskFillOffers(tray, items, orders, forge.contract.group, now)
-                val filled = contractQuickFill(tray, items, split)
+                val filled = contractDeskFill(tray, items, orders, forge.contract.group, now)
                 filled.moved shouldBe 127
                 filled.inventory.filterNotNull().sumOf { it.amount } shouldBe 16
                 for (offer in offers) {
                     val group = offer.view.contract.group
-                    val first = contractQuickFill(tray, items, deskFillOffers(tray, items, orders, group, now))
+                    val first = contractDeskFill(tray, items, orders, group, now)
                     first.moved shouldBe offer.quantity
-                    val second = contractQuickFill(first.tray, first.inventory,
-                        deskFillOffers(first.tray, first.inventory, orders, group, now))
+                    val second = contractDeskFill(first.tray, first.inventory, orders, group, now)
                     second.moved shouldBe 0
                     second.tray shouldBe first.tray
                     second.inventory shouldBe first.inventory
                 }
                 val single = listOf(ItemStack(Material.GOLD_INGOT, 16))
-                deskFillOffers(tray, single, orders, bank.contract.group, now).single().quantity shouldBe 16
+                contractDeskFill(tray, single, orders, bank.contract.group, now).moved shouldBe 16
                 val limited = orders.map { it.copy(weeklyBudgetMinor = 161_205) }
                 ContractOfferPlanner.plan(items, limited, now).single().quantity shouldBe 128
             }
@@ -64,12 +62,10 @@ class ContractOfferAllocationTest {
             val inkStack = ItemStack(Material.INK_SAC, 32)
             val tray = List<ItemStack?>(3) { null }
             for (items in listOf(listOf(goldStack, inkStack), listOf(inkStack, goldStack))) {
-                val offers = deskFillOffers(tray, items, orders, bank.contract.group, now)
-                val filled = contractQuickFill(tray, items, offers)
+                val filled = contractDeskFill(tray, items, orders, bank.contract.group, now)
                 filled.tray.filterNotNull() shouldBe listOf(inkStack)
                 filled.inventory.filterNotNull() shouldBe listOf(goldStack)
-                val again = deskFillOffers(filled.tray, filled.inventory, orders, bank.contract.group, now)
-                contractQuickFill(filled.tray, filled.inventory, again).moved shouldBe 0
+                contractDeskFill(filled.tray, filled.inventory, orders, bank.contract.group, now).moved shouldBe 0
             }
         }
     }
@@ -104,15 +100,13 @@ class ContractOfferAllocationTest {
                 offers.last().items shouldBe emptyMap()
                 offers.sumOf { it.payoutMinor } shouldBe 7_200L
                 val tray = List<ItemStack?>(3) { null }
-                val split = deskFillOffers(tray, stacks, listOf(workshop, guild), workshop.contract.group, now)
-                val filled = contractQuickFill(tray, stacks, split)
+                val filled = contractDeskFill(tray, stacks, listOf(workshop, guild), workshop.contract.group, now)
                 filled.tray.filterNotNull() shouldBe listOf(ItemStack(Material.BIRCH_LOG, 32))
                 filled.inventory.filterNotNull() shouldBe listOf(ItemStack(Material.OAK_LOG, 32))
             }
             val staged = listOf(ItemStack(Material.OAK_LOG, 10), null, null)
             val remaining = listOf(ItemStack(Material.OAK_LOG, 22), ItemStack(Material.BIRCH_LOG, 32))
-            val plan = deskFillOffers(staged, remaining, listOf(workshop, guild), workshop.contract.group, now)
-            val manual = contractQuickFill(staged, remaining, plan)
+            val manual = contractDeskFill(staged, remaining, listOf(workshop, guild), workshop.contract.group, now)
             manual.tray.filterNotNull() shouldBe listOf(ItemStack(Material.OAK_LOG, 10), ItemStack(Material.BIRCH_LOG, 22))
             manual.moved shouldBe 22
             // At a single desk there is no competing buyer. Preserve the native first-slot order.
@@ -132,6 +126,117 @@ class ContractOfferAllocationTest {
             offers.sumOf { it.quantity } shouldBe 96
         }
     }
+
+    @Test
+    fun `filling a later desk twice cannot take the budget allocated to another buyer`() {
+        MockBukkitTestRuntime.open().use {
+            val guild = order("guild", oak, 64, 100).copy(weeklyBudgetMinor = 3_300)
+            val food = order("food", "minecraft:potato", 64, 100).copy(weeklyBudgetMinor = 3_300)
+            val orders = listOf(guild, food)
+            val items = listOf(ItemStack(Material.OAK_LOG, 32), ItemStack(Material.POTATO, 64))
+            for (inventory in listOf(items, items.reversed())) {
+                val tray = List<ItemStack?>(3) { null }
+                fun fill(before: List<ItemStack?>, bag: List<ItemStack?>) =
+                    contractDeskFill(before, bag, orders, food.contract.group, now)
+                val first = fill(tray, inventory)
+                first.moved shouldBe 1
+                val again = fill(first.tray, first.inventory)
+                again.moved shouldBe 0
+                again.tray shouldBe first.tray
+                again.inventory shouldBe first.inventory
+            }
+        }
+    }
+
+    @Test
+    fun `bulk fill keeps the same fish allocation as the book when a shared order pays more`() {
+        MockBukkitTestRuntime.open().use {
+            val orders = fishOrders()
+            val items = listOf(ItemStack(Material.COD, 39), ItemStack(Material.SALMON, 64), ItemStack(Material.SALMON, 29))
+            val tray = List<ItemStack?>(4) { null }
+            for (inventory in listOf(items, items.reversed())) {
+                val book = ContractOfferPlanner.plan(inventory, orders, now, catalogOrder = true)
+                val first = contractDeskFill(tray, inventory, orders, "food_orders", now)
+                first.moved shouldBe book.sumOf { it.quantity }
+                ContractOfferPlanner.plan(first.tray, orders, now) shouldBe book
+                contractDeskFill(first.tray, first.inventory, orders, "food_orders", now).moved shouldBe 0
+            }
+        }
+    }
+
+    @Test
+    fun `a gap before manually staged cod must not change the first species on Escape`() {
+        MockBukkitTestRuntime.open().use {
+            val orders = fishOrders()
+            val tray = listOf(null, ItemStack(Material.COD, 39), null)
+            val bag = listOf(ItemStack(Material.SALMON, 64), ItemStack(Material.SALMON, 29))
+            val offers = ContractOfferPlanner.plan(tray + bag, orders, now)
+            val first = contractDeskFill(tray, bag, orders, "food_orders", now)
+            first.moved shouldBe 89
+            ContractOfferPlanner.plan(first.tray, orders, now) shouldBe offers
+            contractDeskFill(first.tray, first.inventory, orders, "food_orders", now).moved shouldBe 0
+        }
+    }
+
+    @Test
+    fun `a manually staged golden apple keeps the last coins even when bread comes first in the catalog`() {
+        MockBukkitTestRuntime.open().use {
+            val bread = order("bread", "minecraft:bread", 64, 500)
+            val apple = order("apple", "minecraft:golden_apple", 1, 6000)
+            val food = listOf(bread, apple).map { it.copy(contract = it.contract.copy(group = "food_orders")) }
+            val orders = (food + order("guild", oak, 64, 100)).map { it.copy(weeklyBudgetMinor = 6000) }
+            val tray = listOf(null, ItemStack(Material.GOLDEN_APPLE), null)
+            val inventory = listOf(ItemStack(Material.BREAD, 12))
+            val fill = contractDeskFill(tray, inventory, orders, "food_orders", now)
+            fill.moved shouldBe 0
+            fill.tray shouldBe tray
+            fill.inventory shouldBe inventory
+        }
+    }
+
+    @Test
+    fun `a premium species keeps the last slot and its excess does not change the shared quote`() {
+        MockBukkitTestRuntime.open().use {
+            val orders = fishOrders()
+            val inventory = listOf(ItemStack(Material.COD, 55), ItemStack(Material.TROPICAL_FISH, 64),
+                ItemStack(Material.TROPICAL_FISH, 15))
+            val one = contractDeskFill(listOf(null), inventory, orders, "food_orders", now)
+            one.tray shouldBe listOf(inventory[1])
+            one.inventory shouldBe listOf(inventory[0], null, inventory[2])
+            val filled = contractDeskFill(List(4) { null }, inventory, orders, "food_orders", now)
+            ContractOfferPlanner.plan(filled.tray, orders, now) shouldBe
+                ContractOfferPlanner.plan(inventory, orders, now, catalogOrder = true)
+            contractDeskFill(filled.tray, filled.inventory, orders, "food_orders", now).moved shouldBe 0
+        }
+    }
+
+    @Test
+    fun `one empty bank slot goes to ink when eight separate books cannot fit`() {
+        MockBukkitTestRuntime.open().use {
+            val orders = listOf(
+                order("gold", gold, 300, 1125, minimum = 16),
+                order("books", "minecraft:writable_book", 100, 3000, minimum = 8),
+                order("ink", "minecraft:ink_sac", 400, 375, minimum = 32),
+            ).map { it.copy(contract = it.contract.copy(group = "bank_orders")) }
+            val books = List(8) { ItemStack(Material.WRITABLE_BOOK) }
+            val ink = ItemStack(Material.INK_SAC, 32)
+            val tray = List(23) { ItemStack(Material.GOLD_INGOT) } + listOf(null)
+            val fill = contractDeskFill(tray, books + ink, orders, "bank_orders", now)
+            fill.moved shouldBe 32
+            fill.tray shouldBe tray.dropLast(1) + ink
+            fill.inventory shouldBe books + listOf(null)
+            val enough = contractDeskFill(List(8) { null }, books + ink, orders, "bank_orders", now)
+            enough.tray shouldBe books
+            enough.inventory.filterNotNull() shouldBe listOf(ink)
+        }
+    }
+
+    private fun fishOrders() = listOf(
+        order("catch", PaperContractItems.ANY_RAW_FISH, 64, 125),
+        order("cod", "minecraft:cod", 64, 100),
+        order("salmon", "minecraft:salmon", 64, 100),
+        order("tropical", "minecraft:tropical_fish", 64, 300),
+    ).map { it.copy(contract = it.contract.copy(group = "food_orders")) }
 
     private fun order(
         id: String, key: String, cap: Long, price: Long,
