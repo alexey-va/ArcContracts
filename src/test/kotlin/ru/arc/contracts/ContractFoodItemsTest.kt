@@ -59,6 +59,44 @@ internal fun withHarvest(paper: MockBukkitTestRuntime, block: () -> Unit) {
 
 class ContractFoodItemsTest {
     @Test
+    fun `prepared meals and ingredients need exact registered prototypes and never become their base food`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            val loaf = crop(ContractKitchen.BREAD, 2).withType(Material.BREAD)
+            val cookie = crop("food_and_produce:apple_pie", 3).withType(Material.COOKIE)
+            val flour = crop("food_and_produce:flour", 4).withType(Material.DRIED_KELP)
+            val crops = listOf("corn_cob", "rice", "lettuce", "onion", "pepper", "vanilla_pod").map {
+                crop("food_and_produce:$it").withType(Material.WHEAT)
+            }
+            val player = paper.addPlayer("Baker")
+            (listOf(loaf, cookie, flour, ItemStack(Material.BREAD, 7), ItemStack(Material.WHEAT, 9)) + crops)
+                .forEachIndexed(player.inventory::setItem)
+            PaperContractItems.keyOf(loaf) shouldBe null
+            withHarvest(paper) {
+                for (stack in listOf(loaf, cookie, flour) + crops) {
+                    val id = requireNotNull(stack.itemMeta.persistentDataContainer.get(testId, PersistentDataType.STRING))
+                    val proto = requireNotNull(CustomStack.getInstance(id))
+                    every { proto.itemStack } returns stack.asOne()
+                }
+                PaperContractItems.countMatching(player, ContractKitchen.PREPARED) shouldBe 5
+                PaperContractItems.countMatching(player, ContractKitchen.PRODUCE) shouldBe 10
+                PaperContractItems.countMatching(player, "minecraft:wheat") shouldBe 9
+                PaperContractItems.countMatching(player, "minecraft:bread") shouldBe 7
+                PaperContractItems.previewKey(cookie, PaperContractItems.keyOf(cookie)) shouldBe "food_and_produce:apple_pie"
+                PaperContractItems.preview(ContractKitchen.PREPARED) shouldBe loaf.asOne()
+                val changed = cookie.clone().apply { editMeta { it.customName(Component.text("Трофей")) } }
+                PaperContractItems.keyOf(changed) shouldBe null
+                for (id in listOf("apple_juice", "bread_loaf_copy", "pepper_seed", "plate")) {
+                    PaperContractItems.keyOf(crop("food_and_produce:$id")) shouldBe null
+                }
+                harvestReady(false)
+                PaperContractItems.available(ContractKitchen.PREPARED) shouldBe false
+                PaperContractItems.keyOf(cookie) shouldBe null
+                PaperContractItems.keyOf(ItemStack(Material.COOKIE)) shouldBe "minecraft:cookie"
+            }
+        }
+    }
+
+    @Test
     fun `only original ItemsAdder produce qualifies and all qualities share one counter`() {
         MockBukkitTestRuntime.open().use { paper ->
             val player = paper.addPlayer("Farmer")
@@ -96,7 +134,7 @@ class ContractFoodItemsTest {
                     PaperContractItems.keyOf(crop("customcrops:$it")) shouldBe null
                 }
                 PaperContractItems.keyOf(crop("other:tomato")) shouldBe null
-                PaperContractItems.keyOf(crop("food_and_produce:strawberry")) shouldBe null
+                PaperContractItems.keyOf(crop("food_and_produce:strawberry")) shouldBe ContractKitchen.PRODUCE
                 PaperContractItems.keyOf(imitation) shouldBe null
                 PaperContractItems.keyOf(renamed) shouldBe null
                 PaperContractItems.keyOf(blueberry.withType(Material.PAPER)) shouldBe null
@@ -246,6 +284,10 @@ class ContractFoodItemsTest {
             PaperContractItems.keyOf(tuna) shouldBe null
             every { tuna.serializeAsBytes() } throws AssertionError("New catches use persistent data")
             tags.set(spawn, PersistentDataType.BYTE, 1)
+            val bound = NamespacedKey("elitemobs", "soulbind")
+            tags.set(bound, PersistentDataType.INTEGER, 1)
+            PaperContractItems.keyOf(tuna) shouldBe null
+            tags.remove(bound)
             for (mm in listOf(400, 925, 1800)) {
                 tags.set(length, PersistentDataType.INTEGER, mm)
                 PaperContractItems.keyOf(tuna) shouldBe key

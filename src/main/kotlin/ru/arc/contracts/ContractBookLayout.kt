@@ -112,6 +112,7 @@ internal class ContractBookLayout(player: Player) {
             "forge_orders" -> 0x10A017
             "guild_orders" -> 0x10A012
             "food_orders" -> 0xE508
+            "furniture_orders" -> 0x10A021
             else -> BOOK
         }
     }

@@ -180,7 +180,7 @@ class NpcContractDepositGuiTest {
             every { world } returns spawn
             every { location } returns spawn.spawnLocation
         }
-        val routes = mapOf(390 to "guild_orders", 439 to "food_orders", 350 to "forge_orders")
+        val routes = mapOf(390 to "guild_orders", 439 to "food_orders", 465 to "furniture_orders", 350 to "forge_orders")
         val marker = "arc-origin-contract-desk-click"
         val npcs = routes.mapValues { (npcId, _) ->
             var markedEvent: Any? = null
@@ -214,7 +214,7 @@ class NpcContractDepositGuiTest {
                 listener.revokeCancelledNpcClick(event)
             }
 
-            for (npcId in listOf(390, 439)) {
+            for (npcId in listOf(390, 439, 465)) {
                 val group = routes.getValue(npcId)
                 opened.clear()
                 click(npcId)
@@ -365,6 +365,12 @@ class NpcContractDepositGuiTest {
             player.pack = Status.SUCCESSFULLY_LOADED
             NpcContractsGui.openSources(player)
             checkIcons()
+            screens.last().buttons.map { it.id.value } shouldBe listOf(
+                "contracts_source_bank_orders", "contracts_source_forge_orders",
+                "contracts_source_guild_orders", "contracts_source_food_orders",
+                "contracts_source_furniture_orders", "contracts_source_all",
+                "contracts_hand", "contracts_inventory",
+            )
             exportContractDialog("sources", screens.last())
             button("source_all").onClick.handle(context)
             screens.last().columns shouldBe 1
@@ -650,6 +656,111 @@ class NpcContractDepositGuiTest {
     }
 
     @Test
+    fun `the first food frame and its cached supplier names follow a product from the last page`() {
+        val player = server.addPlayer()
+        val group = "food_orders"
+        val id = java.util.UUID.randomUUID()
+        val orders = (1..54).map { foodOrder(20, "order_$it") } +
+            foodOrder(12, "food_bread", "minecraft:bread", "Хлеб")
+        val leader = ContractWeeklyLeaderboard.Entry(id.toString(), 120)
+        every { ContractWeeklyLeaderboardGui.current() } returns ContractWeeklyLeaderboardCache.Current(
+            ContractWeeklyLeaderboardGui.Loaded(ContractWeeklyLeaderboard(
+                ContractRotation.weekStart(System.currentTimeMillis()),
+                listOf(leader), mapOf("food_bread" to listOf(leader)),
+            ), 0, mapOf(id to "Baker")),
+        )
+        mockkObject(ContractOriginGate)
+        mockkStatic(ContractsManager::class)
+        try {
+            every { ContractOriginGate.canSubmit(player, group) } returns true
+            every { ContractsManager.currentPlayerViews(player.uniqueId, group, any(), any()) } returns orders
+            player.inventory.setItem(0, ItemStack(Material.BREAD, 3))
+            var first: ItemStack? = null
+            server.pluginManager.registerEvents(object : Listener {
+                @EventHandler(priority = EventPriority.LOWEST)
+                fun onOpen(event: InventoryOpenEvent) {
+                    if (event.player === player) first = event.inventory.getItem(0)?.clone()
+                }
+            }, plugin)
+            NpcContractDepositGui.start(offlinePlayers = PaperOfflinePlayerData(dataRoot))
+            NpcContractDepositGui.open(player, group)
+            val card = requireNotNull(first)
+            card.type shouldBe Material.BREAD
+            card.plainLore().any { "Baker" in it && "120" in it } shouldBe true
+            player.inventory.setItem(0, ItemStack(Material.BROWN_MUSHROOM))
+            // A refresh while the player is moving supplies should never reshuffle the cards.
+            NpcContractDepositGui.open(player, group)
+            player.openInventory.topInventory.getItem(0) shouldBe card
+        } finally {
+            NpcContractDepositGui.shutdown()
+            unmockkObject(ContractOriginGate)
+            unmockkStatic(ContractsManager::class)
+        }
+    }
+
+    @Test
+    fun `the workshop prices mixed species once and restores the exact variants`() {
+        val wood = foodOrder(5, "wood", ContractItemFamilies.LOGS)
+        val wool = foodOrder(3, "wool", ContractItemFamilies.WOOL)
+        val planks = foodOrder(2, "planks", ContractItemFamilies.PLANKS)
+        val orders = listOf(wood, wool, planks)
+        val named = ItemStack(Material.OAK_LOG, 32).apply { editMeta { it.customName(Component.text("Замок")) } }
+        val items = listOf(ItemStack(Material.OAK_LOG, 2), ItemStack(Material.STRIPPED_WARPED_HYPHAE, 2),
+            ItemStack(Material.OAK_LOG, 3), named, ItemStack(Material.BLUE_WOOL), ItemStack(Material.WHITE_WOOL, 2),
+            ItemStack(Material.BAMBOO_PLANKS, 2), ItemStack(Material.OAK_STAIRS))
+        val preview = ContractOfferPlanner.plan(items, orders)
+        preview.map { it.view.contract.id to it.quantity } shouldBe listOf("wood" to 5, "wool" to 3, "planks" to 2)
+        broughtOrders(listOf(named, items[1], items[4]), orders) shouldBe setOf("wood", "wool")
+        val oak = foodOrder(3, "guild_oak", "minecraft:oak_log").copy(playerPayoutMinorPerUnit = 200, pricingDefinition = null)
+        ContractOfferPlanner.plan(items, orders + oak).map { it.view.contract.id to it.quantity } shouldBe
+            listOf("guild_oak" to 3, "wood" to 4, "wool" to 3, "planks" to 2)
+        val player = server.addPlayer()
+        val stock = ContractDeskStorage(player, "furniture_orders", { true }, PaperPlayerDataPersistence {})
+        val staged = stock.snapshot().toMutableList().apply { items.forEachIndexed { index, item -> this[index] = item } }
+        stock.compareAndSet(stock.snapshot(), staged) shouldBe true
+        mockkObject(ContractOriginGate)
+        try {
+            every { ContractOriginGate.canSubmit(player, "furniture_orders") } returns true
+            stock.pending = true
+            val prepared = requireNotNull(stock.prepare(ContractItemFamilies.LOGS, 5))
+            prepared.payloads.map(PaperContractItemPayloadCodec::restore) shouldBe listOf(items[0], items[2])
+            runBlocking { prepared.removeExact() } shouldBe ContractInventoryMutation.Confirmed
+            stock.snapshot().filterNotNull() shouldBe listOf(items[1]) + items.drop(3)
+            runBlocking { prepared.restoreExact() } shouldBe ContractInventoryMutation.Confirmed
+            stock.snapshot() shouldBe staged
+        } finally { unmockkObject(ContractOriginGate) }
+    }
+
+    @Test
+    fun `rare food and netherite require explicit placement in survival and creative`() {
+        val rare = listOf(Material.GOLDEN_APPLE, Material.ENCHANTED_GOLDEN_APPLE, Material.GOLDEN_CARROT,
+            Material.NETHERITE_INGOT, Material.NETHERITE_SCRAP)
+        val orders = (rare + Material.BREAD).map { foodOrder(8, it.key.key, it.key.toString()) }
+        mockkObject(ContractOriginGate)
+        try {
+            for (mode in listOf(GameMode.SURVIVAL, GameMode.CREATIVE)) {
+                val player = server.addPlayer().apply { gameMode = mode }
+                val storage = ContractDeskStorage(player, "food_orders", { true }, PaperPlayerDataPersistence {})
+                every { ContractOriginGate.canSubmit(player, "food_orders") } returns true
+                rare.forEachIndexed { slot, item -> player.inventory.setItem(slot, ItemStack(item)) }
+                player.inventory.setItem(7, ItemStack(Material.BREAD, 3))
+                storage.fill(orders) shouldBe 3
+                storage.snapshot().filterNotNull() shouldBe listOf(ItemStack(Material.BREAD, 3))
+                player.inventory.storageContents.filterNotNull().map { it.type } shouldBe rare
+                storage.fill(orders) shouldBe 0
+                val manual = storage.snapshot().toMutableList().also { it[1] = player.inventory.getItem(1) }
+                storage.compareAndSet(storage.snapshot(), manual) shouldBe true
+                player.inventory.setItem(1, null)
+                ContractOfferPlanner.plan(storage.snapshot(), orders).sumOf { it.quantity } shouldBe 4
+                storage.pending = true
+                val one = requireNotNull(storage.prepare("minecraft:enchanted_golden_apple", 1))
+                runBlocking { one.removeExact() } shouldBe ContractInventoryMutation.Confirmed
+                storage.snapshot().filterNotNull() shouldBe listOf(ItemStack(Material.BREAD, 3))
+            }
+        } finally { unmockkObject(ContractOriginGate) }
+    }
+
+    @Test
     fun `specific fish wins even after a cheap species and preview matches escrow by slot`() {
         val cod = foodOrder(0, "cod", "minecraft:cod")
         val generic = foodOrder(2, "catch", PaperContractItems.ANY_RAW_FISH)
@@ -755,8 +866,15 @@ class NpcContractDepositGuiTest {
         try {
             every { NativePaperPlayerDataPersistence.persist(player) } returns Unit
             every { ContractOriginGate.canSubmit(player, desk.group) } answers { desk.allowed }
+            every { ContractOriginGate.routes() } returns mapOf(439 to desk.group, 465 to "furniture_orders")
             every { ContractsManager.currentPlayerViews(player.uniqueId, desk.group, any(), any()) } answers {
                 listOf(foodOrder(desk.capacity.toLong()))
+            }
+            every { ContractsManager.currentPlayerViews(player.uniqueId, null, any(), any()) } answers {
+                val unrelated = foodOrder(20, "workshop", "minecraft:stick")
+                listOf(foodOrder(desk.capacity.toLong()), unrelated.copy(
+                    contract = unrelated.contract.copy(group = "furniture_orders"),
+                ))
             }
             every { ContractsManager.quote(player, any(), any()) } answers {
                 val count = minOf(thirdArg<Int>(), desk.capacity)
@@ -907,7 +1025,7 @@ class NpcContractDepositGuiTest {
                     if (event.player === player) opening = event.inventory.contents.map { it?.clone() }
                 }
             }, plugin)
-            for (group in listOf("food_orders", "forge_orders", "bank_orders", "guild_orders")) {
+            for (group in listOf("food_orders", "forge_orders", "bank_orders", "guild_orders", "furniture_orders")) {
                 val definition = ResourceContractDefinition("order_$group", "Треска", "minecraft:cod",
                     ContractFunding.SERVER_ENVELOPE, 1000, Long.MAX_VALUE, 100, 500_000, 1536, 1536,
                     maxSubmissionQuantity = 1536, group = group)
@@ -942,6 +1060,7 @@ class NpcContractDepositGuiTest {
                     "food_orders" -> "Матео · Сдача при закрытии"
                     "forge_orders" -> "Мила · Сдача при закрытии"
                     "bank_orders" -> "Артур · Сдача при закрытии"
+                    "furniture_orders" -> "Макар · Сдача при закрытии"
                     else -> "Скупщик Григорий"
                 }
                 val layout = ContractsMenus.current().catalog.require(ContractsMenuSchema.CONTRACT_DESKS.getValue(6))

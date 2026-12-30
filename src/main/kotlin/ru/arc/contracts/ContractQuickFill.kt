@@ -4,6 +4,22 @@ import org.bukkit.inventory.ItemStack
 
 internal data class ContractQuickFill(val tray: List<ItemStack?>, val inventory: List<ItemStack?>, val moved: Int)
 
+/** Repeated fills see the same stock and respect the split shown in the book. */
+internal fun deskFillOffers(
+    tray: List<ItemStack?>,
+    eligible: List<ItemStack?>,
+    orders: List<ResourceContractPlayerView>,
+    group: String,
+    now: Long = System.currentTimeMillis(),
+): List<ContractPlannedOffer> {
+    val stock = tray + eligible
+    val recommended = ContractOfferPlanner.plan(stock, orders, now).filter { it.view.contract.group == group }
+    if (recommended.isNotEmpty()) return recommended
+    // A direct visit to a different buyer is still useful when the book has no line for this desk.
+    val local = orders.filter { it.contract.group == group }
+    return if (local.size == orders.size) emptyList() else ContractOfferPlanner.plan(stock, local, now)
+}
+
 /** Inventory snapshots are references until changed. Nothing leaves storage until the player closes or sells. */
 internal fun contractQuickFill(
     tray: List<ItemStack?>,
@@ -12,21 +28,31 @@ internal fun contractQuickFill(
 ): ContractQuickFill {
     val result = tray.toMutableList()
     val remaining = inventory.toMutableList()
-    val keys = (tray + inventory).map { it?.let(PaperContractItems::keyOf) }
+    val keys = (tray + inventory).mapIndexed { index, item ->
+        if (index >= tray.size && item != null && PaperContractItems.manualOnly(item)) null
+        else item?.let(PaperContractItems::keyOf)
+    }
     val available = (tray + inventory).map { it?.amount ?: 0 }.toMutableList()
     var moved = 0
-    // Exact orders first so general fish cannot consume a species already assigned to another order.
-    for (offer in offers.sortedBy { it.view.contract.itemKey == PaperContractItems.ANY_RAW_FISH }) {
+    // Assign exact orders before shared families. A stack can only be used once.
+    for (offer in offers.sortedBy { ContractItemFamilies.members(it.view.contract.itemKey) != null }) {
         var needed = offer.quantity
+        val portions = offer.items.takeIf { it.isNotEmpty() }?.toMutableMap()
         for (index in keys.indices) {
             if (needed == 0) break
-            if (available[index] == 0 || !PaperContractItems.matchesKey(offer.view.contract.itemKey, keys[index])) continue
-            val wanted = minOf(needed, available[index])
+            val key = keys[index] ?: continue
+            if (available[index] == 0 || !PaperContractItems.matchesKey(offer.view.contract.itemKey, key)) continue
             if (index < tray.size) {
-                available[index] -= wanted
-                needed -= wanted
+                // Anything already on the desk counts, including a different species placed by hand.
+                val staged = minOf(needed, available[index])
+                portions?.computeIfPresent(key) { _, n -> (n - staged).coerceAtLeast(0) }
+                available[index] -= staged
+                needed -= staged
                 continue
             }
+            val portion = if (portions == null) needed else portions[key] ?: continue
+            val wanted = minOf(needed, available[index], portion)
+            if (wanted == 0) continue
             val slot = index - tray.size
             val item = remaining[slot] ?: continue
             var taken = 0
@@ -45,6 +71,7 @@ internal fun contractQuickFill(
                 }
             }
             if (taken == 0) continue
+            portions?.set(key, portion - taken)
             available[index] -= taken
             remaining[slot] = if (item.amount == taken) null else item.clone().also { it.amount -= taken }
             moved += taken

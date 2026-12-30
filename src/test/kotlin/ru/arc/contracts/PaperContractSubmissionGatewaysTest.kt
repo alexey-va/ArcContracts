@@ -230,6 +230,38 @@ class PaperContractSubmissionGatewaysTest : StringSpec({
         }
     }
 
+    "vanilla stew keeps its flower effect without accepting named or bound items" {
+        val stew = ItemStack(Material.SUSPICIOUS_STEW)
+        val meta = stew.itemMeta as org.bukkit.inventory.meta.SuspiciousStewMeta
+        @Suppress("DEPRECATION") // MockBukkit 26.3 does not implement the SuspiciousEffectEntry overload yet.
+        meta.addCustomEffect(org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.NIGHT_VISION, 100, 0), true)
+        stew.itemMeta = meta
+        val before = stew.clone()
+        PaperContractItems.keyOf(stew) shouldBe "minecraft:suspicious_stew"
+        stew shouldBe before
+        val custom = stew.clone().apply { editMeta { it.customName(Component.text("Особый суп")) } }
+        PaperContractItems.keyOf(custom) shouldBe null
+    }
+
+    "wood families include every real 26_3 variant and no decorated goods" {
+        for ((key, count) in mapOf(ContractItemFamilies.LOGS to 50, ContractItemFamilies.PLANKS to 13,
+            ContractItemFamilies.WOOL to 16)) {
+            val members = requireNotNull(ContractItemFamilies.members(key))
+            members.size shouldBe count
+            val sample = requireNotNull(PaperContractItems.material(key))
+            for (id in members) {
+                val stack = ItemStack(requireNotNull(PaperContractItems.material(id)))
+                PaperContractItems.matches(stack, sample, key) shouldBe true
+                PaperContractItems.keyOf(stack) shouldBe id
+                ContractItemFamilies.family(id) shouldBe key
+            }
+        }
+        for (other in listOf("custom:oak_log", "minecraft:oak_slab", "minecraft:oak_stairs", "minecraft:mushroom_stem",
+            "minecraft:blue_carpet", "minecraft:cherry_boat")) {
+            ContractItemFamilies.family(other) shouldBe null
+        }
+    }
+
     "counts only plain matching stacks for a contract menu" {
         val player = paper.addPlayer("CountingMiner")
             player.teleport(paper.server.getWorld("rc_origin_spawn")!!.spawnLocation)

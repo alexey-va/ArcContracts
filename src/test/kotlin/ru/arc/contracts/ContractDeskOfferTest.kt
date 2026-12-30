@@ -225,6 +225,7 @@ class ContractDeskOfferTest {
             "bank_orders" to ("В палату бы" to "Вот твоя запись."),
             "guild_orders" to ("Гильдии бы" to "Снова с грузом?"),
             "food_orders" to ("На кухню бы" to "С кухни спасибо!"),
+            "furniture_orders" to ("Для мебели" to "Снова у станка?"),
         )
         for ((group, voice) in voices) for (offset in 0..6) {
             val offers = listOf(ContractDeskOffer("item", mapOf("regular" to 1L)) { _, _ -> true })
@@ -245,7 +246,7 @@ class ContractDeskOfferTest {
     }
 
     @Test
-    fun `the sign faces visitors from all four travel points and every other direction`() {
+    fun `the sign faces visitors from each travel point and every other direction`() {
         // Player minus buyer X/Z from ArcRanks travel points and Origin scene homes.
         fun checkCounter(dx: Double, dz: Double) {
             val angle = Math.toRadians(requireNotNull(deskFacing(dx, dz)).toDouble())
@@ -260,6 +261,7 @@ class ContractDeskOfferTest {
         checkCounter(-56.5 - (-58.5), 14.5 - 14.5)
         checkCounter(55.5 - 57.6046, 34.5 - 34.3921)
         checkCounter(-55.5 - (-53.5), 57.5 - 57.5)
+        checkCounter(-41.5 - (-42.5), -58.5 - (-60.5))
         for (tenth in 0..3600) {
             val rad = Math.toRadians(tenth / 10.0)
             checkCounter(-kotlin.math.sin(rad), kotlin.math.cos(rad))

@@ -23,6 +23,7 @@ internal enum class BuyerDesk(val group: String, val place: String, val approach
     MATEO("food_orders", "Бар", at(-52, 72, 57), "«Сдать продукты»"),
     GRIGORY("guild_orders", "Гильдия", at(55, 72, 34), "«Продать ресурсы»"),
     MILA("forge_orders", "Кузница", at(69, 70, 64), "Открыть заказы"),
+    MAKAR("furniture_orders", "Мебельная мастерская", at(-42, 71, -59), "«Сдать материалы»"),
 }
 
 /** A bearing relative to Minecraft yaw. Diagonal Unicode arrows are absent from the default font. */
@@ -84,6 +85,7 @@ internal object ContractBuyerRouteMap {
 
         val spawn = at(0, 71, 0)
         val west = at(-21, 67, -13)
+        val workshopTurn = at(-30, 67, -21)
         val eastRoad = at(24, 67, 0)
         val eastRamp = at(21, 67, 12)
         val east = at(21, 67, 24)
@@ -101,8 +103,10 @@ internal object ContractBuyerRouteMap {
         road(west, at(-21, 67, -21), at(-6, 67, -24), at(9, 67, -22), at(21, 67, -18), eastRoad, eastRamp)
         road(west, at(-21, 67, 13), south)
         road(south, at(-20, 67, 19), at(-13, 67, 22), at(-3, 67, 24), east)
-        road(west, at(-30, 67, -21), at(-36, 68, -21), at(-42, 70, -20), at(-42, 70, -7),
+        road(west, workshopTurn, at(-36, 68, -21), at(-42, 70, -20), at(-42, 70, -7),
             at(-42, 71, -6), auction)
+        road(workshopTurn, at(-30, 68, -24), at(-38, 68, -40), at(-38, 69, -42), at(-38, 69, -46),
+            at(-38, 70, -48), at(-41, 71, -51), BuyerDesk.MAKAR.approach)
         road(south, at(-36, 68, 22), at(-42, 70, 21), at(-42, 70, 8), at(-42, 71, 7), auction)
         road(auction, at(-48, 71, 0), at(-50, 72, 0), lobby, BuyerDesk.ARTHUR.approach)
         road(lobby, at(-70, 72, 0), at(-73, 70, 0), at(-78, 70, 0))
@@ -123,7 +127,7 @@ internal object ContractBuyerRouteMap {
         val next = mutableMapOf<BuyerPoint, BuyerPoint>()
 
         init {
-            // Four small, immutable routing tables, built once rather than searching on each pulse.
+            // Build one routing table per buyer instead of searching on each pulse.
             val frontier = mutableSetOf(end)
             while (frontier.isNotEmpty()) {
                 val point = frontier.minBy { distance.getValue(it) }

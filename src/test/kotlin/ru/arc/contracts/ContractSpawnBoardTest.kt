@@ -33,6 +33,9 @@ class ContractSpawnBoardTest {
         val food = listOf(PaperContractItems.ANY_RAW_FISH, "minecraft:cod", "minecraft:wheat")
         boardSamples(listOf(forge, emptyList(), food, listOf("minecraft:emerald"))) shouldBe
             listOf("minecraft:coal", "minecraft:cod", "minecraft:emerald", "minecraft:raw_iron")
+        boardSamples(listOf(forge, listOf("minecraft:book"), listOf("minecraft:carrot"), food,
+            listOf("arc:any_log"))) shouldBe listOf("minecraft:coal", "minecraft:book", "minecraft:carrot",
+            "minecraft:cod", "arc:any_log")
         boardSamples(listOf(food)) shouldBe listOf("minecraft:cod", "minecraft:wheat")
         boardSamples(listOf(emptyList())) shouldBe emptyList()
     }
@@ -41,8 +44,8 @@ class ContractSpawnBoardTest {
     fun `icons cover each live sample once and the empty board keeps the title without stale items`() {
         MockBukkitTestRuntime.open().use { paper ->
             val world = paper.addSimpleWorld(ContractOriginGate.ORIGIN_WORLD)
-            val items = listOf(Material.RAW_IRON, Material.EMERALD, Material.BONE, Material.WHEAT).map { ItemStack(it) }
-            for (count in 0..4) {
+            val items = listOf(Material.RAW_IRON, Material.EMERALD, Material.BONE, Material.WHEAT, Material.OAK_LOG).map { ItemStack(it) }
+            for (count in 0..5) {
                 val frame = ContractSpawnBoardLayout.frame(world, SceneAudience.Public(), items.take(count))
                 val icons = frame.parts.filterIsInstance<ScenePart.Item<String>>()
                 icons.map { it.item().type } shouldBe items.take(count).map { it.type }

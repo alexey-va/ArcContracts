@@ -142,10 +142,11 @@ class ContractInventoryOffersGuiTest {
     }
 
     @Test
-    fun `four desks keep each count with its item and expose one direct action per buyer`() {
+    fun `five desks keep each count with its item and expose one direct action per buyer`() {
         orders = orders + listOf(
             order("guild_orders", "cobbled_deepslate", "Колотый глубинный сланец", 50),
-            order("guild_orders", "acacia_log", "Акация для мастерских", 200),
+            order("furniture_orders", "acacia_log", "Акация для мастерской", 200),
+            order("furniture_orders", "string", "Нити", 75),
             order("bank_orders", "ink_sac", "Чернильные мешки", 350),
         )
         orders.forEachIndexed { index, view ->
@@ -154,7 +155,7 @@ class ContractInventoryOffersGuiTest {
         NpcContractsGui.openInventoryOffers(player)
         val text = body()
         orders.forEach { text shouldContain "${it.contract.displayName} × 64" }
-        screen.buttons.size shouldBe 5
+        screen.buttons.size shouldBe 6
         text shouldContain "Скупщик Григорий"
         BuyerDesk.GRIGORY.action shouldBe "«Продать ресурсы»"
         for (desk in BuyerDesk.entries) {
@@ -162,10 +163,39 @@ class ContractInventoryOffersGuiTest {
             text shouldContain "$name · ${desk.place} · "
             plain.serialize(route(name).label) shouldContain "Показать путь"
         }
-        exportContractDialog("inventory-four", screen)
+        plain.serialize(route("Макар").tooltip) shouldContain "«Сдать материалы»"
+        exportContractDialog("inventory-five", screen)
         press(button("book"))
         screen.buttons.first().id.value shouldBe "contracts_inventory"
         exportContractDialog("inventory-book", screen)
+    }
+
+    @Test
+    fun `the workshop opens from inventory or the order book without granting a sale`() {
+        val furniture = order("furniture_orders", "string", "Нити", 75)
+        orders = listOf(furniture)
+        every { ContractsManager.currentPlayerViews(player.uniqueId, "furniture_orders", any(), any()) } returns orders
+        commands.execute(player, arrayOf("inventory"))
+        press(button("book"))
+        plain.serialize(button("order_0").label) shouldContain "Макар"
+        plain.serialize(button("order_0").label).codePoints().anyMatch { it == 0x10A021 } shouldBe true
+        press(button("order_0"))
+        body() shouldContain "Макар в мебельной мастерской"
+        body() shouldContain "\uE53C по Макару"
+        body() shouldContain "«Сдать материалы»"
+        exportContractDialog("workshop-detail", screen)
+        press(button("route"))
+        verify(exactly = 1) { ContractBuyerJourney.start(player, "furniture_orders") }
+
+        player.pack = Status.DECLINED
+        NpcContractsGui.openSources(player)
+        press(button("source_furniture_orders"))
+        plain.serialize(screen.externalTitle) shouldBe "Заказы мастерской"
+        press(button("order_0"))
+        body() shouldContain "ПКМ по Макару"
+        body() shouldContain "«Сдать материалы»"
+        ContractOriginGate.canSubmit(player, "furniture_orders") shouldBe false
+        verify(exactly = 0) { NpcContractDepositGui.open(any(), any(), any()) }
     }
 
     @Test

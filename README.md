@@ -48,7 +48,10 @@ follow a normal /spawn trip from Survival. Its short-lived Redis hint grants no
 access to goods or payment. The live NPC click is still required.
 
 At the desk, Shift-click or use **Положить всё подходящее** to stage items in
-the right-hand slots. A player-initiated close offers exactly the staged items.
+the right-hand slots. Bulk fill skips golden food, netherite ingots and scraps.
+Move those stacks explicitly to sell them. On multi-page desks, the first page
+gives priority to items in the player's bag at opening time. Any page accepts
+the full assortment. A player-initiated close offers exactly the staged items.
 The paper receipt allows immediate submission without closing the window.
 **Забрать всё**, plugin-driven changes, disconnects and expired access return
 the goods. Overflow stays in the player's saved desk for withdrawal only.
@@ -59,7 +62,11 @@ escrow coordinator. Prices and quotas can change while the desk is open.
 including both species-specific and general raw fish orders. Browsing shows
 the buyer and personal unit price. It never grants access to a desk. At
 Mateo (NPC 439), right-click for food procurement or sneak and right-click
-for an ArcOrigin waiter shift. Only the items placed in the desk are offered.
+for an ArcOrigin waiter shift. At Makar (NPC 465), **Сдать материалы** in the
+machine shop opens the furniture desk. Its three family orders accept mixed
+logs and stems, mixed planks and mixed wool colours. Each has its own quota.
+String and leather have separate orders. A replacement NPC needs a fresh click,
+even when it reuses the same Citizens ID and location.
 
 On the enforcing Spawn leader, each visible Citizens buyer can show a speech
 bubble. Mila's bubble turns horizontally with each visitor's camera. The frame,
@@ -101,8 +108,19 @@ name, model, size and Spawn mark, including the original data on older catches.
 Survival trophies and decorations do not qualify. Each group uses one price
 and quota, separate from vanilla apples and cod. If ItemsAdder is missing,
 produce can be returned but cannot be sold.
-An explicit group count covering the whole catalog allows the leader to add
-new orders midweek within the saved budget, keeping existing orders intact.
+The two food_and_produce orders use an explicit list of registered dishes
+(`arc:prepared_food`) and ingredients (`arc:produce`). Stack components must
+match the installed prototype. Seeds, props and beverages do not qualify.
+
+An explicit group count covering the whole catalog lets the leader extend an
+existing week. A higher configured weekly ceiling can fund those additions.
+Saved definitions, payments and holds remain in place. The ceiling is shared
+by all players. Each player also has an item limit per order. Before publishing
+a plan with more than 64 orders or an increased ceiling, upgrade every reader
+to 0.1.53 or later and verify the configured ceiling there. The catalog limit
+is 128 orders total and 64 per selected group. Older readers cannot consume the
+expanded plan, including during rollback. Keep the compatible readers and
+ceiling for the lifetime of the plan and its history.
 
 If a sale cannot be confirmed, the player can click the chat receipt to copy
 the submission ID. Use that ID to check the logs and submission journal before

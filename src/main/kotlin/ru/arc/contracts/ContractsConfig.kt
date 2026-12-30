@@ -170,7 +170,7 @@ open class ContractsConfig(
     /**
      * Maps each public desk NPC to the only contract group its click can open.
      * The scalar fields remain readable for older deployed configs; a config
-     * with neither form receives the canonical three-desk defaults.
+     * with neither form receives the canonical public desks.
      */
     open val submissionNpcRoutes: Map<Int, String>
         get() {
@@ -513,15 +513,16 @@ open class ContractsConfig(
     }
 
     companion object {
-        /** Public Origin NPCs that own the three resource-contract desks. */
+        /** Public Origin NPCs that own resource-contract desks. */
         val DEFAULT_SUBMISSION_NPC_ROUTES: Map<Int, String> = linkedMapOf(
             350 to "forge_orders",
             367 to "bank_orders",
             390 to "guild_orders",
             439 to "food_orders",
+            465 to "furniture_orders",
         )
 
-        const val MAX_CONFIGURED_ORDERS = 64
+        const val MAX_CONFIGURED_ORDERS = 128
         const val MAX_SEASON_DUNGEONS = 16
         const val MAX_PROJECT_STAGES = 16
         const val SEASON_CATALOG_SCHEMA_VERSION = 4

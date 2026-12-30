@@ -39,6 +39,34 @@ class ContractSelectionTest : StringSpec({
         store.plan shouldBe expanded
     }
 
+    "the leader can grow a saved week without repricing a single retained order" {
+        val fixed = policy.copy(perGroupOverrides = mapOf("forge" to 15, "food" to 55, "workshop" to 5))
+        val catalog = (1..15).map { order("forge_$it") } +
+            (1..55).map { order("food_$it", "food") } + (1..5).map { order("bench_$it", "workshop") }
+        val original = ContractSelectionPlanner.plan(week, catalog.take(11), policy.copy(perGroup = 3),
+            48_000, emptyList(), emptyList())
+        val store = SelectionStore().apply { plan = original }
+        val runtime = ContractSelectionPublisher(store)
+        val changed = catalog.map { it.copy(payoutMinorPerUnit = 20) }
+        suspend fun refresh(leader: Boolean) =
+            runtime.refresh(week, leader, changed, fixed, 75_000, emptyList(), emptyList(), emptySet())
+        refresh(false)
+        runtime.current(week) shouldBe original
+        store.commits shouldBe 0
+        refresh(true)
+        val expanded = requireNotNull(runtime.current(week))
+        expanded.budgetMinor shouldBe 75_000
+        expanded.orders.take(3) shouldBe original.orders
+        expanded.orders.map { it.id }.toSet() shouldBe catalog.map { it.id }.toSet()
+        expanded.orders.drop(3).all { it.payoutMinorPerUnit == 20L } shouldBe true
+        refresh(true)
+        store.commits shouldBe 1
+        val replica = ContractSelectionPublisher(store)
+        replica.refresh(week, false, emptyList(), policy, 75_000, emptyList(), emptyList(), emptySet())
+        replica.current(week) shouldBe expanded
+        store.commits shouldBe 1
+    }
+
     "expansion reserves paid and held obligations and never replaces an order to find more budget" {
         val original = ContractSelectionPlanner.plan(week, candidates, policy, 3_000, emptyList(), emptyList())
         val store = SelectionStore().apply { plan = original }

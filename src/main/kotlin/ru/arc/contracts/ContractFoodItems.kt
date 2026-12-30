@@ -23,8 +23,6 @@ internal class ContractFoodProvider(
 
     fun available() = Bukkit.getPluginManager().isPluginEnabled(plugin) && present && guarded(ready) == true
 
-    fun accepts(item: ItemStack, check: (ItemStack) -> Boolean) = read { check(item) } == true
-
     fun <T> read(lookup: () -> T): T? = if (available()) guarded(lookup) else null
 
     private inline fun <T> guarded(check: () -> T): T? = try {
@@ -45,9 +43,9 @@ internal object HarvestItems {
     fun ready() = ItemsAdder.areItemsLoaded()
 
     fun preview(id: String = "customcrops:tomato"): ItemStack? =
-        if (id in ids) CustomStack.getInstance(id)?.itemStack?.asOne() else null
+        if (id in ids || ContractKitchen.group(id) != null) CustomStack.getInstance(id)?.itemStack?.asOne() else null
 
-    fun model(stack: ItemStack): String? = CustomStack.byItemStack(stack)?.namespacedID?.takeIf { it in ids }
+    fun model(stack: ItemStack): String? = CustomStack.byItemStack(stack)?.namespacedID?.takeIf { it in ids || ContractKitchen.group(it) != null }
 
     private val ids = buildSet {
         for (crop in listOf("blueberry", "cabbage", "cherry", "chinese_cabbage", "corn", "eggplant",
@@ -59,11 +57,11 @@ internal object HarvestItems {
         add("customcrops:golden_tomato")
     }
 
-    fun accepts(stack: ItemStack): Boolean {
-        val id = CustomStack.byItemStack(stack)?.namespacedID ?: return false
-        if (id !in ids) return false
-        // CustomCrops drops a clone of the registered item. Compare all metadata, ignoring only quantity.
-        return stack.isSimilar(CustomStack.getInstance(id)?.itemStack ?: return false)
+    fun order(stack: ItemStack): String? {
+        val id = model(stack) ?: return null
+        val order = if (id in ids) PaperContractItems.CUSTOM_HARVEST else ContractKitchen.group(id) ?: return null
+        // Match every component against the installed prototype, ignoring only the stack size.
+        return order.takeIf { stack.isSimilar(CustomStack.getInstance(id)?.itemStack ?: return null) }
     }
 }
 
@@ -72,6 +70,7 @@ internal object CatchItems {
     private val version = NamespacedKey("arcfishing", "version")
     private val speciesId = NamespacedKey("arcfishing", "species")
     private val length = NamespacedKey("arcfishing", "length_mm")
+    private val fishingKeys = setOf(spawn, version, speciesId, length)
     private val reader = BinaryTagIO.reader(262_144L)
     const val LEGACY_TAG = "CustomFishing"
 
@@ -117,6 +116,8 @@ internal object CatchItems {
         val (id, fish) = species.entries.firstOrNull { it.value.model.toFloat() == model } ?: return false
         if (PlainTextComponentSerializer.plainText().serialize(meta.itemName()) != fish.name) return false
         val tags = meta.persistentDataContainer
+        // An owner lock, seasonal trophy or another plugin's marker must survive a bulk fill.
+        if (tags.keys.any { it !in fishingKeys }) return false
         if (!tags.has(spawn)) return legacyCatch(stack, id, fish)
         // The three display fields also exist on Survival trophies. Only Spawn marks a catch for sale.
         return tags.has(spawn, PersistentDataType.BYTE) && tags.get(spawn, PersistentDataType.BYTE) == 1.toByte() &&

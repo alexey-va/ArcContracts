@@ -152,7 +152,8 @@ object NpcContractsGui {
             id = "contracts.sources",
             title = layout.heading(title),
             externalTitle = title,
-            buttons = buttons + layout.icon(handButton(HALF_BUTTON_WIDTH), ContractBookLayout.SEARCH),
+            buttons = buttons + layout.icon(handButton(HALF_BUTTON_WIDTH), ContractBookLayout.SEARCH) +
+                inventoryButton(layout, HALF_BUTTON_WIDTH),
             columns = 2,
         )
         showDialog(player, screen) { showSources(player) }
@@ -164,10 +165,10 @@ object NpcContractsGui {
         width = width,
     ) { showList(it.player, "all", 0, byHand = true) }
 
-    private fun inventoryButton(layout: ContractBookLayout) = layout.icon(PaperDialogButton(
-        action("inventory"), dialogText("all", "inventory.button", "<#ffffff>Что я могу продать? ›"),
+    private fun inventoryButton(layout: ContractBookLayout, width: Int = ACTION_WIDTH) = layout.icon(PaperDialogButton(
+        action("inventory"), dialogText("all", "inventory.button", "<#ffffff>Что я могу продать?"),
         tooltip(dialogText("all", "inventory.tooltip", "<#e8dfd2>Найти покупателей для вещей в инвентаре.")),
-        width = ACTION_WIDTH,
+        width = width,
     ) { showInventoryOffers(it.player) }, ContractBookLayout.INVENTORY)
 
     private fun plannedOffers(player: Player, orders: List<ResourceContractPlayerView>, now: Long): List<ContractPlannedOffer> {
@@ -263,7 +264,7 @@ object NpcContractsGui {
             if (index == null) label else label.append(light(" · ${buyerName(group)}", WHITE)),
             tooltip(
                 availabilityComponent(group, ContractBookAvailability.ORIGIN_REQUIRED),
-                if (group == "food_orders" && route != RouteAction.STOP) mateoHint(layout) else null,
+                if (route != RouteAction.STOP) deskMenuHint(group, layout) else null,
                 dialogText(group, "inventory.${route.key}-tooltip", route.tooltip),
             ),
             width = ACTION_WIDTH,
@@ -279,8 +280,14 @@ object NpcContractsGui {
         return layout.icon(button, route.icon)
     }
 
-    private fun mateoHint(layout: ContractBookLayout) = dialogText("food_orders", "detail.purpose",
-        "<#e8dfd2><use> по Матео → <#ffb277>«Сдать продукты»<#e8dfd2>.", "use" to layout.rightClick())
+    private fun deskMenuHint(group: String, layout: ContractBookLayout): Component? {
+        val fallback = when (group) {
+            "food_orders" -> "<#e8dfd2><use> по Матео → <#ffb277>«Сдать продукты»<#e8dfd2>."
+            "furniture_orders" -> "<#e8dfd2><use> по Макару → <#ffb277>«Сдать материалы»<#e8dfd2>."
+            else -> return null
+        }
+        return dialogText(group, "detail.purpose", fallback, "use" to layout.rightClick())
+    }
 
     // pricingAt changes on every read. Only compare the order identity and the terms the player saw.
     private fun List<ContractPlannedOffer>.sameOffers(current: List<ContractPlannedOffer>?): Boolean =
@@ -528,8 +535,7 @@ object NpcContractsGui {
         val location = if (!originAllowed) availabilityComponent(group, ContractBookAvailability.ORIGIN_REQUIRED) else dialogText(
             group, "detail.intro", "<#e8dfd2>Выберите количество ползунком. Точная выплата появится после проверки условий.",
         )
-        val purpose = if (group == "food_orders") mateoHint(layout)
-            else dialogText(group, "detail.purpose", "<#e8dfd2>Ресурсы для поселения.")
+        val purpose = deskMenuHint(group, layout) ?: dialogText(group, "detail.purpose", "<#e8dfd2>Ресурсы для поселения.")
         val restriction = when (availability) {
             ContractBookAvailability.READY, ContractBookAvailability.ORIGIN_REQUIRED -> null
             else -> availabilityComponent(group, availability)
@@ -742,6 +748,7 @@ object NpcContractsGui {
         "bank_orders" -> "Палата сделок"
         "guild_orders" -> "Гильдия"
         "food_orders" -> "Продукты для бара"
+        "furniture_orders" -> "Мастерская"
         else -> "Заказы"
     })
 
@@ -927,6 +934,7 @@ object NpcContractsGui {
         "bank_orders" -> TRADE_COLOR
         "forge_orders" -> ACTIVITY_COLOR
         "guild_orders" -> PROGRESSION_COLOR
+        "furniture_orders" -> ACTIVITY_COLOR
         "all" -> WHITE
         else -> WARM_COLOR
     }
@@ -945,8 +953,8 @@ object NpcContractsGui {
     private const val PAGE_SIZE = 6
     private const val BODY_WIDTH = ContractBookLayout.WIDTH
     private const val ACTION_WIDTH = 186
-    private const val HALF_BUTTON_WIDTH = 149
-    private val SOURCES = listOf("bank_orders", "forge_orders", "guild_orders", "food_orders", "all")
+    private const val HALF_BUTTON_WIDTH = 150
+    private val SOURCES = listOf("bank_orders", "forge_orders", "guild_orders", "food_orders", "furniture_orders", "all")
     private val WHITE = TextColor.color(0xFFFFFF)
     private val BODY_COLOR = TextColor.color(0xE8DFD2)
     private val WARM_COLOR = TextColor.color(0xD7B486)

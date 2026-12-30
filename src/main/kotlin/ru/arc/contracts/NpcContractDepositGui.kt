@@ -37,6 +37,7 @@ object NpcContractDepositGui : Listener {
         lateinit var session: PaperCloudStorageSession
         val menu = ContractsMenuSchema.CONTRACT_DESKS.getValue(rows)
         var page = 0
+        var brought = emptySet<String>()
         var result: SaleResult? = null
         // The cloud session keeps this map and diffs it against the native slots on refresh.
         val decorations = mutableMapOf<Int, ItemStack>()
@@ -79,7 +80,11 @@ object NpcContractDepositGui : Listener {
         val geometry = ContractDeskLayout.calculate(orders.size, requestedPage)
         val storage = ContractDeskStorage(player, group, { offered -> matchingOrders(offered, views(player, group)).isNotEmpty() })
         storage.recover()
-        val desk = Desk(player, group, storage, geometry.rows).apply { page = geometry.page }
+        val desk = Desk(player, group, storage, geometry.rows).apply {
+            page = geometry.page
+            // Rank once per visit, before opening. Shift-clicks must never move a card under the pointer.
+            if (geometry.pageCount > 1) brought = broughtOrders(player.inventory.storageContents.toList(), orders)
+        }
         prepareOrders(desk, orders, geometry)
         val content = PaperCloudStorageContent(
             decorations = desk.decorations,
@@ -122,9 +127,17 @@ object NpcContractDepositGui : Listener {
         if (desk.storage.recoveryOnly) return feedback(desk.player, "keep", "<#ffb277>Заберите остаток. Сдача отключена.")
         if (!desk.player.itemOnCursor.type.isAir) return feedback(desk.player, "cursor-not-empty",
             "<#ff9f0f>Сначала положите предмет с курсора в инвентарь.")
-        if (desk.storage.fill(views(desk.player, desk.group)) == 0) {
-            feedback(desk.player, "none-to-add", "<#ffb277>Больше нечего положить.")
-        } else render(desk)
+        val buyers = ContractOriginGate.routes().values
+        val active = ContractsManager.currentPlayerViews(
+            desk.player.uniqueId, policy = ContractRankPolicyResolver.resolve(desk.player),
+        ).filter { it.contract.group in buyers }
+        if (desk.storage.fill(active) > 0) return render(desk)
+        val orders = active.filter { it.contract.group == desk.group }
+        val manual = desk.player.inventory.storageContents.any { stack ->
+            stack != null && PaperContractItems.manualOnly(stack) && matchingOrders(stack, orders).isNotEmpty()
+        }
+        if (manual) feedback(desk.player, "manual", "<#ffb277>Ценные товары положите справа вручную.")
+        else feedback(desk.player, "none-to-add", "<#ffb277>Больше нечего положить.")
     }
 
     private fun takeBack(desk: Desk) {
@@ -167,12 +180,13 @@ object NpcContractDepositGui : Listener {
         val originAllowed = ContractOriginGate.canSubmit(desk.player, desk.group)
         val current = ContractWeeklyLeaderboardGui.current()
         val top = current.loaded
+        val ranked = if (desk.brought.isEmpty()) orders else orders.sortedByDescending { it.contract.id in desk.brought }
         val cards = mutableMapOf<Int, ItemStack>()
         repeat(ContractDeskLayout.ORDERS_PER_PAGE) { offset ->
             val slot = ContractDeskLayout.DEPOSIT_CAPACITY + offset
             cards[slot] = empty
             if (offset >= geometry.orderSlots.size) return@repeat
-            val view = orders[geometry.visibleOrderRange.first + offset]
+            val view = ranked[geometry.visibleOrderRange.first + offset]
             val material = PaperContractItems.material(view.contract.itemKey) ?: return@repeat
             val definition = view.pricingDefinition ?: return@repeat
             val market = ContractMarketPricing.unitPayoutMinor(definition, view.pricingSupply, view.pricingAt)
@@ -198,7 +212,17 @@ object NpcContractDepositGui : Listener {
                         text("custom-harvest", "<#e6fff3>Плоды с грядок любого качества. Семена не подходят.")
                     PaperContractItems.CUSTOM_CATCH ->
                         text("custom-catch", "<#e6fff3>Особый улов любого размера, от сардины до тунца.")
-                    else -> text("plain-item", "<#e6fff3>Принимается обычный предмет без переименования.")
+                    ContractKitchen.PREPARED -> text("prepared", "<#e6fff3>Блюда, выпечка и сладости из рецептов сервера.")
+                    ContractKitchen.PRODUCE -> text("produce", "<#e6fff3>Фрукты, овощи и ингредиенты из рецептов сервера.")
+                    ContractItemFamilies.LOGS -> text("logs", "<#e6fff3>Любая порода, включая обтёсанные брёвна и стебли.")
+                    ContractItemFamilies.PLANKS -> text("planks", "<#e6fff3>Подходят любые доски, включая бамбуковые.")
+                    ContractItemFamilies.WOOL -> text("wool", "<#e6fff3>Подходит шерсть любого цвета.")
+                    "minecraft:milk_bucket", "minecraft:honey_bottle", "minecraft:beetroot_soup",
+                    "minecraft:mushroom_stew", "minecraft:rabbit_stew", "minecraft:suspicious_stew" ->
+                        text("container", "<#e6fff3>Сдаётся вместе с тарой.")
+                    else -> if (PaperContractItems.manualOnly(view.contract.itemKey))
+                        text("manual", "<#ffb277>Ценные товары положите справа вручную.")
+                    else text("plain-item", "<#e6fff3>Принимается обычный предмет без переименования.")
                 },
                 "price" to Component.text(formatContractMoney(view.playerPayoutMinorPerUnit)),
                 "base" to Component.text(formatContractMoney(definition.payoutMinorPerUnit)),
@@ -224,18 +248,21 @@ object NpcContractDepositGui : Listener {
         val result = desk.result
         val offered = snapshot.filterNotNull().groupBy(PaperContractItems::keyOf)
         val originAllowed = ContractOriginGate.canSubmit(desk.player, desk.group)
-        val fishCount = offered.filterKeys { it in PaperContractItems.rawFishKeys }.values.sumOf { stacks -> stacks.sumOf { it.amount } }
+        val quantities = offered.mapValues { (_, stacks) -> stacks.sumOf { it.amount } }
+        val checked = mutableMapOf<String, ContractBookAvailability>()
         val quoted = mutableSetOf<String>()
-        val states = offered.mapValues { (key, stacks) ->
-            val candidates = matchingOrders(key, orders)
-            candidates.map { view ->
-                val amount = if (view.contract.itemKey == PaperContractItems.ANY_RAW_FISH) fishCount else stacks.sumOf { it.amount }
-                val availability = ContractBookAvailability.resolve(view, amount, originAllowed)
-                if (!desk.storage.pending && availability == ContractBookAvailability.READY &&
-                    ContractsManager.quote(desk.player, view.contract.id, minOf(amount, view.maxSubmissionQuantity)) == null)
-                    ContractBookAvailability.UNAVAILABLE else availability.also {
-                        if (it == ContractBookAvailability.READY) quoted.add(view.contract.id)
-                    }
+        val states = offered.mapValues { (key, _) ->
+            matchingOrders(key, orders).map { view ->
+                checked.getOrPut(view.contract.id) {
+                    val amount = ContractItemFamilies.members(view.contract.itemKey)
+                        ?.sumOf { quantities[it] ?: 0 } ?: quantities.getValue(key)
+                    val availability = ContractBookAvailability.resolve(view, amount, originAllowed)
+                    if (!desk.storage.pending && availability == ContractBookAvailability.READY &&
+                        ContractsManager.quote(desk.player, view.contract.id, minOf(amount, view.maxSubmissionQuantity)) == null)
+                        ContractBookAvailability.UNAVAILABLE else availability.also {
+                            if (it == ContractBookAvailability.READY) quoted.add(view.contract.id)
+                        }
+                }
             }.let { reasons ->
                 if (ContractBookAvailability.READY in reasons) ContractBookAvailability.READY
                 else reasons.firstOrNull() ?: ContractBookAvailability.CLOSED
@@ -314,11 +341,14 @@ object NpcContractDepositGui : Listener {
     }
 
     private fun itemLabel(key: String?, stack: ItemStack, orders: List<ResourceContractPlayerView>): Component =
-        if (key == PaperContractItems.CUSTOM_HARVEST || key == PaperContractItems.CUSTOM_CATCH)
-            orders.firstOrNull { it.contract.itemKey == key }?.let { Component.text(it.contract.displayName) }
-                ?: stack.effectiveName()
-        else if (key == null) text("unknown-item", "<#e6fff3>Другие предметы")
-        else Component.translatable(stack.type.translationKey())
+        when (key) {
+            PaperContractItems.CUSTOM_HARVEST, PaperContractItems.CUSTOM_CATCH,
+            ContractKitchen.PREPARED, ContractKitchen.PRODUCE ->
+                orders.firstOrNull { it.contract.itemKey == key }?.let { Component.text(it.contract.displayName) }
+                    ?: stack.effectiveName()
+            null -> text("unknown-item", "<#e6fff3>Другие предметы")
+            else -> Component.translatable(stack.type.translationKey())
+        }
 
     private fun itemLine(key: String, fallback: String, item: Component, amount: Int) = text("button.$key", fallback,
         "item" to item, "quantity" to Component.text(amount))
@@ -478,6 +508,13 @@ object NpcContractDepositGui : Listener {
     private fun feedback(player: Player, key: String, fallback: String) = player.sendActionBar(text(key, fallback))
     private fun text(key: String, fallback: String, vararg values: Pair<String, Component>): Component =
         TextUtils.mm(config.string("desk.$key", fallback), TagResolver.resolver(values.map { (name, value) -> Placeholder.component(name, value) }))
+}
+
+internal fun broughtOrders(stacks: List<ItemStack?>, orders: List<ResourceContractPlayerView>): Set<String> {
+    val keys = stacks.mapNotNullTo(mutableSetOf()) { it?.let(PaperContractItems::keyOf) }
+    return orders.mapNotNullTo(mutableSetOf()) { order ->
+        order.contract.id.takeIf { keys.any { key -> PaperContractItems.matchesKey(order.contract.itemKey, key) } }
+    }
 }
 
 internal fun contractPriceGrowth(base: Long, current: Long): String {

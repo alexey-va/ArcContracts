@@ -7,6 +7,8 @@ internal data class ContractPlannedOffer(
     val view: ResourceContractPlayerView,
     val quantity: Int,
     val payoutMinor: Long,
+    /** Actual item keys consumed by a family order, across all its batches. Empty for an exact order. */
+    val items: Map<String, Int> = emptyMap(),
 )
 
 /** One read-only allocation for the book, the desk preview and quick fill. Only the coordinator can sell. */
@@ -28,45 +30,127 @@ internal object ContractOfferPlanner {
                 now in it.contract.windowStartsAt until it.contract.windowEndsAt &&
                 PaperContractItems.available(it.contract.itemKey)
         }
-        // Consume each stack once, including fish that match both a species order and the catch-all.
-        // Price subsequent batches with their own marginal supply and remaining quotas.
+        val original = open.associateBy { it.contract.id }
+        // Keep the eligible alternatives for this material. The live desk's quote callback still runs only once.
         while (budget > 0) {
+            val candidates = mutableListOf<ContractPlannedOffer>()
             val next = choose(stock, open) { view, available ->
-                val previous = result[view.contract.id]
-                val count = previous?.quantity?.toLong() ?: 0L
-                val paid = previous?.payoutMinor ?: 0L
-                val contract = view.contract
-                val remaining = minOf(budget, contract.budgetMinor - contract.spentMinor - contract.reservedMinor - paid)
-                if (remaining <= 0) return@choose null
-                val adjusted = view.copy(
-                    contract = contract.copy(
-                        remainingQuantity = contract.remainingQuantity - count,
-                        budgetMinor = remaining, spentMinor = 0, reservedMinor = 0,
-                    ),
-                    playerRemainingQuantity = view.playerRemainingQuantity - count,
-                    pricingSupply = view.pricingSupply + count,
-                )
+                val adjusted = view.after(result[view.contract.id], budget) ?: return@choose null
                 val selected = nextBatch(adjusted, available)
-                if (!selected.canSubmit) null else ContractPlannedOffer(view, selected.selected, selected.payoutMinor)
+                if (!selected.canSubmit) null else ContractPlannedOffer(adjusted, selected.selected, selected.payoutMinor)
+                    .also(candidates::add)
             } ?: break
-            val order = next.view.contract
-            val previous = result[order.id]
-            result[order.id] = if (previous == null) next else previous.copy(
-                quantity = previous.quantity + next.quantity,
-                payoutMinor = Math.addExact(previous.payoutMinor, next.payoutMinor),
-            )
-            budget -= next.payoutMinor
-            var left = next.quantity
-            for (entry in stock.entries) {
-                if (!PaperContractItems.matchesKey(order.itemKey, entry.key)) continue
-                val used = minOf(entry.value, left)
-                entry.setValue(entry.value - used)
-                left -= used
-                if (left == 0) break
+            for (batch in splitRemainder(next, candidates, stock, budget) ?: listOf(next)) {
+                val id = batch.view.contract.id
+                val previous = result[id]
+                result[id] = ContractPlannedOffer(
+                    original.getValue(id),
+                    (previous?.quantity ?: 0) + batch.quantity,
+                    Math.addExact(previous?.payoutMinor ?: 0L, batch.payoutMinor),
+                    consume(stock, batch, candidates, previous?.items.orEmpty()),
+                )
+                budget -= batch.payoutMinor
             }
-            check(left == 0)
         }
         return result.values.toList()
+    }
+
+    private fun ResourceContractPlayerView.after(previous: ContractPlannedOffer?, budget: Long): ResourceContractPlayerView? {
+        val count = previous?.quantity?.toLong() ?: 0L
+        val remaining = contract.budgetMinor - contract.spentMinor - contract.reservedMinor - (previous?.payoutMinor ?: 0L)
+        if (remaining <= 0 || budget <= 0) return null
+        return copy(
+            contract = contract.copy(
+                remainingQuantity = contract.remainingQuantity - count,
+                budgetMinor = remaining, spentMinor = 0, reservedMinor = 0,
+            ),
+            weeklyBudgetMinor = minOf(weeklyBudgetMinor, budget),
+            playerRemainingQuantity = playerRemainingQuantity - count,
+            pricingSupply = pricingSupply + count,
+        )
+    }
+
+    /** Try only the other buyer's minimum, and only when the greedy batch would strand the remainder. */
+    private fun splitRemainder(
+        first: ContractPlannedOffer,
+        candidates: List<ContractPlannedOffer>,
+        stock: Map<String, Int>,
+        budget: Long,
+    ): List<ContractPlannedOffer>? {
+        if (candidates.size < 2) return null
+        val order = first.view.contract
+        val available = stock[order.itemKey] ?: return null
+        val left = available - first.quantity
+        if (left <= 0 || candidates.any { it.view.contract.itemKey != order.itemKey }) return null
+        if (candidates.any { it !== first && it.view.minSubmissionQuantity <= left }) return null
+        if (left >= first.view.minSubmissionQuantity) {
+            val rest = first.view.after(first, budget - first.payoutMinor)
+            if (rest != null && ContractQuantitySelector.select(rest, rest.minSubmissionQuantity).canSubmit) return null
+        }
+        var best = first.payoutMinor
+        var split: List<ContractPlannedOffer>? = null
+        for (other in candidates) {
+            if (other.view.contract.group == order.group) continue
+            val minimum = other.view.minSubmissionQuantity
+            val keep = available - minimum
+            if (keep < first.view.minSubmissionQuantity) continue
+            val reduced = ContractQuantitySelector.select(first.view, keep)
+            val second = ContractQuantitySelector.select(other.view, minimum)
+            if (reduced.selected != keep || second.selected != minimum || second.payoutMinor > budget - reduced.payoutMinor) continue
+            val total = reduced.payoutMinor + second.payoutMinor
+            if (total <= best) continue
+            best = total
+            split = listOf(
+                first.copy(quantity = keep, payoutMinor = reduced.payoutMinor),
+                other.copy(quantity = minimum, payoutMinor = second.payoutMinor),
+            )
+        }
+        return split
+    }
+
+    /** Keep exact orders at other desks possible. Within one desk, match escrow's first-slot order. */
+    private fun consume(
+        stock: MutableMap<String, Int>,
+        batch: ContractPlannedOffer,
+        candidates: List<ContractPlannedOffer>,
+        prior: Map<String, Int>,
+    ): Map<String, Int> {
+        val order = batch.view.contract
+        val members = ContractItemFamilies.members(order.itemKey)
+        if (members == null) {
+            val remaining = stock.getValue(order.itemKey) - batch.quantity
+            check(remaining >= 0)
+            stock[order.itemKey] = remaining
+            return emptyMap()
+        }
+        val reserved = mutableMapOf<String, Int>()
+        for (other in candidates) {
+            val exact = other.view.contract
+            if (exact.group == order.group || exact.itemKey !in members) continue
+            reserved[exact.itemKey] = (reserved[exact.itemKey] ?: 0) + other.quantity
+        }
+        val keys = stock.keys.filter { it in members }
+        val items = prior.toMutableMap()
+        var left = batch.quantity
+        fun take(key: String, keep: Int) {
+            val count = stock.getValue(key)
+            val used = minOf(left, count - keep)
+            if (used <= 0) return
+            stock[key] = count - used
+            items[key] = (items[key] ?: 0) + used
+            left -= used
+        }
+        if (reserved.isEmpty()) {
+            for (key in keys) take(key, 0)
+        } else {
+            // Use unclaimed variants, then any surplus, before touching a competing buyer's stock.
+            for (key in keys) if (key !in reserved) take(key, 0)
+            val shared = reserved.keys.sorted()
+            for (key in shared) take(key, reserved.getValue(key))
+            for (key in shared) take(key, 0)
+        }
+        check(left == 0)
+        return items
     }
 
     /** Leave a legal last batch when possible, e.g. 481 + 32 instead of 512 + 1. */
@@ -84,24 +168,24 @@ internal object ContractOfferPlanner {
         return ContractQuantitySelector.select(view, requested)
     }
 
-    /** Keep desk order, comparing all overlapping fish orders before a generic one takes a valuable species. */
+    /** Compare every exact and shared order for a family before consuming any of its stock. */
     fun choose(
         stock: Map<String, Int>,
         orders: List<ResourceContractPlayerView>,
         quote: (ResourceContractPlayerView, Int) -> ContractPlannedOffer?,
     ): ContractPlannedOffer? {
-        var checkedFish = false
+        val checked = mutableSetOf<String>()
         for ((key, amount) in stock) {
             if (amount <= 0) continue
-            val fish = key in PaperContractItems.rawFishKeys
-            if (fish && checkedFish) continue
-            if (fish) checkedFish = true
+            val family = ContractItemFamilies.family(key)
+            if (family != null && !checked.add(family)) continue
+            val members = family?.let(ContractItemFamilies::members)
             var best: ContractPlannedOffer? = null
             for (order in orders) {
                 val kind = order.contract.itemKey
                 val available = when {
-                    fish && kind == PaperContractItems.ANY_RAW_FISH -> PaperContractItems.rawFishKeys.sumOf { stock[it] ?: 0 }
-                    fish && kind in PaperContractItems.rawFishKeys -> stock[kind] ?: 0
+                    members != null && kind == family -> members.sumOf { stock[it] ?: 0 }
+                    members != null && kind in members -> stock[kind] ?: 0
                     kind == key -> amount
                     else -> continue
                 }
@@ -117,7 +201,7 @@ internal object ContractOfferPlanner {
     private fun ContractPlannedOffer.preferredTo(other: ContractPlannedOffer): Boolean {
         val left = BigInteger.valueOf(payoutMinor) * BigInteger.valueOf(other.quantity.toLong())
         val right = BigInteger.valueOf(other.payoutMinor) * BigInteger.valueOf(quantity.toLong())
-        return if (left != right) left > right else view.contract.itemKey != PaperContractItems.ANY_RAW_FISH &&
-            other.view.contract.itemKey == PaperContractItems.ANY_RAW_FISH
+        return if (left != right) left > right else ContractItemFamilies.members(view.contract.itemKey) == null &&
+            ContractItemFamilies.members(other.view.contract.itemKey) != null
     }
 }

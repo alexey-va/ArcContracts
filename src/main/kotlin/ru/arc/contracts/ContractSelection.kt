@@ -28,7 +28,7 @@ data class ContractSelectionPlan(
     override fun id() = weekStartsAt.toString()
     fun validated(): ContractSelectionPlan = apply {
         require(schemaVersion == 1 && weekStartsAt == ContractRotation.weekStart(weekStartsAt))
-        require(budgetMinor >= 0 && orders.size <= 128 && orders.map { it.id }.distinct().size == orders.size)
+        require(budgetMinor >= 0 && orders.size <= ContractsConfig.MAX_CONFIGURED_ORDERS && orders.map { it.id }.distinct().size == orders.size)
         require(orders.all { it.windowStartsAt == weekStartsAt && it.windowEndsAt == weekStartsAt + ContractRotation.WEEK_MILLIS })
         require(orders.fold(0L) { total, order -> Math.addExact(total, order.budgetMinor) } <= budgetMinor)
         require(reasons.keys == orders.map { it.id }.toSet())
@@ -135,13 +135,16 @@ class ContractSelectionPublisher(
                 group !in savedCounts || policy.perGroupOverrides[group] == count && savedCounts.getValue(group) < count
             }
             val additions = candidates.filter { it.group in expandable && it.id !in plan.reasons && it.windowStartsAt <= week }
-            if (additions.isNotEmpty()) {
+            if (additions.isNotEmpty() && budgetMinor >= plan.budgetMinor) {
+                // A higher configured ceiling can fund new desks in the current week.
+                // Keep every saved definition, spent balance and reservation intact.
                 val retained = plan.orders.map(ResourceContractRecord::empty)
                 val expanded = ContractSelectionPlanner.plan(
-                    week, plan.orders + additions, policy, plan.budgetMinor, history,
+                    week, plan.orders + additions, policy, budgetMinor, history,
                     retained + records, held + retained.map { it.stateId },
                 )
                 plan = plan.copy(
+                    budgetMinor = budgetMinor,
                     orders = plan.orders + expanded.orders.filterNot { it.id in plan.reasons },
                     reasons = expanded.reasons + plan.reasons,
                 )

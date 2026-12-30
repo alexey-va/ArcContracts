@@ -124,8 +124,9 @@ internal fun boardSamples(groups: List<List<String>>): List<String> {
         keys.map { if (it == PaperContractItems.ANY_RAW_FISH) PaperContractItems.rawFishKeys.first() else it }
     }
     for (group in candidates) group.firstOrNull { it !in selected }?.let(selected::add)
+    val slots = if (selected.size > 4) ContractSpawnBoardLayout.SLOTS else 4
     for (group in candidates) for (key in group) {
-        if (selected.size >= ContractSpawnBoardLayout.SLOTS) break
+        if (selected.size >= slots) break
         selected.add(key)
     }
     return selected.take(ContractSpawnBoardLayout.SLOTS)

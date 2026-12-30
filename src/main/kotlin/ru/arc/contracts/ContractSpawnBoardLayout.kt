@@ -31,7 +31,7 @@ import ru.arc.paper.scene.SpatialSceneScope
 
 /** Just inside the auction hall, beside the north doorpost facing the red carpet. */
 internal object ContractSpawnBoardLayout {
-    const val SLOTS = 4
+    const val SLOTS = 5
     private const val X = -52.25
     private const val Y = 72.0
     private const val Z = -2.40
@@ -103,11 +103,13 @@ internal object ContractSpawnBoardLayout {
             .append(Component.text(" Открыть", TextColor.color(0xFFF3DC)))
         line("hint", hint, .875f, .73f, widthScale = .60f)
         if (items.isEmpty()) line("empty", Component.text("Нет заказов", TextColor.color(0xE2D6C1)), 1.36f, .9f)
+        // Fit a fifth buyer on the same board. Keep the four-card layout for smaller catalogs.
+        val scale = 4f / maxOf(4, items.size)
         items.forEachIndexed { index, item ->
-            val x = (index - (items.size - 1) / 2f) * .485f
-            block("paper-$index", Material.SMOOTH_SANDSTONE, x, 1.1f, .095f, .45f, .54f, .04f)
+            val x = (index - (items.size - 1) / 2f) * .485f * scale
+            block("paper-$index", Material.SMOOTH_SANDSTONE, x, 1.1f, .095f, .45f * scale, .54f, .04f)
             // As in the desks' request bubbles, undo ItemDisplay's Y half-turn and retain the GUI pose.
-            parts += ScenePart.Item("sample-$index", pose(x, 1.37f, .14f, .41f, .41f, .02f, icon = true),
+            parts += ScenePart.Item("sample-$index", pose(x, 1.37f, .14f, .41f * scale, .41f * scale, .02f, icon = true),
                 ink, item, ItemDisplay.ItemDisplayTransform.GUI)
         }
         return SceneFrame(parts, audience)

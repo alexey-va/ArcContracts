@@ -118,7 +118,8 @@ menus:
       name: '<italic:false><#85dfc4><bold>Положить всё подходящее'
       lore:
         - '<italic:false><#e8dfd2>Переложить товары из инвентаря.'
-        - '<italic:false><#b8b8b8>Проверьте их перед закрытием.'
+        - '<italic:false><#ffb277>Золотую еду и незерит положите сами.'
+        - '<italic:false><#b8b8b8>Проверьте товары перед закрытием.'
     contract-desk-take-back:
       material: CHEST
       name: '<italic:false><#ffb277><bold>Забрать всё'

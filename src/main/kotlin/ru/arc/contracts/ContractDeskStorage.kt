@@ -37,7 +37,9 @@ internal class ContractDeskStorage(
         if (pending || recoveryOnly || !currentSession() || hasNonEmptyCursor() || !ContractOriginGate.canSubmit(player, group)) return 0
         val before = snapshot()
         val inventory = player.inventory.storageContents.toList()
-        val offers = ContractOfferPlanner.plan(before + inventory, orders)
+        // A manually staged rare item counts, but cannot crowd other goods out of a bulk fill.
+        val eligible = inventory.map { it?.takeUnless(PaperContractItems::manualOnly) }
+        val offers = deskFillOffers(before, eligible, orders, group)
         if (offers.isEmpty()) return 0
         val transfer = contractQuickFill(before, inventory, offers)
         if (transfer.moved == 0 || !compareAndSet(before, transfer.tray)) return 0
@@ -106,8 +108,8 @@ internal class ContractDeskStorage(
         val after = before.map { it?.clone() }.toMutableList()
         val payloads = mutableListOf<EscrowedItemPayload>()
         var left = quantity
-        // The planner groups repeated species in first-slot order. Use exactly the same order here.
-        val slots = if (itemKey == PaperContractItems.ANY_RAW_FISH)
+        // The planner groups repeated variants in first-slot order. Use exactly the same order here.
+        val slots = if (ContractItemFamilies.members(itemKey) != null)
             before.indices.groupBy { before[it]?.let(PaperContractItems::keyOf) }.values.flatten()
         else before.indices
         for (slot in slots) {

@@ -362,7 +362,7 @@ class ContractRequestBubbleTest {
 
     @Test
     fun `every desk phrase is shown verbatim with open counters and near-square glyphs`() {
-        val groups = listOf("forge_orders", "bank_orders", "guild_orders", "food_orders", "custom")
+        val groups = BuyerDesk.entries.map { it.group } + "custom"
         for (inline in listOf(false, true)) with(Stage()) {
             val phrases = buildSet {
                 for (group in groups) for (supplied in listOf(true, false)) for (i in 0L..8L) {

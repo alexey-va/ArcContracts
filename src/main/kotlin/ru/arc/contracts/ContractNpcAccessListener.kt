@@ -32,8 +32,9 @@ class ContractNpcAccessListener : Listener {
         if (!ContractOriginGate.canSubmit(player, group)) return
         if (ContractBuyerRoutes.isActive(player, group)) ContractBuyerRoutes.stop(player)
 
-        // ArcOrigin shows a choice on this click. Its contracts button uses the same grant.
-        val sharedDesk = (npcId == 390 && group == "guild_orders") || (npcId == 439 && group == "food_orders")
+        // The job desk or machine shop owns the first menu. Its hand-in button uses this grant.
+        val sharedDesk = (npcId == 390 && group == "guild_orders") ||
+            (npcId == 439 && group == "food_orders") || (npcId == 465 && group == "furniture_orders")
         if (sharedDesk && event.isDelayedCancellation &&
             event.npc.data().get<Any>("arc-origin-contract-desk-click") === event
         ) return

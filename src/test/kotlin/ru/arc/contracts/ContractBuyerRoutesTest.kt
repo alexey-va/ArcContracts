@@ -53,24 +53,29 @@ class ContractBuyerRoutesTest {
             every { player.location } answers { Location(spawn, pos.x, pos.y, pos.z) }
             every { player.showBossBar(capture(bars)) } returns Unit
             val visitor = paper.addPlayer("Visitor")
-            val actor = mockk<Villager>()
-            every { actor.world } returns spawn
-            every { actor.isValid } returns true
-            every { actor.isInvisible } returns false
-            every { actor.entityId } returns 17
-            every { actor.x } returns -53.5
-            every { actor.y } returns 72.0
-            every { actor.z } returns 57.5
-            every { actor.location } answers { Location(spawn, actor.x, actor.y, actor.z) }
-            every { player.canSee(actor) } returns true
-            every { actor.isTrackedBy(player) } returns true
-            every { player.hasLineOfSight(actor) } returns true
-            val mateo = mockk<NPC> {
-                every { isSpawned } returns true
-                every { entity } returns actor
-            }
             val registry = mockk<NPCRegistry>()
-            every { registry.getById(439) } returns mateo
+            fun buyer(npcId: Int, entityId: Int, at: BuyerPoint): Villager {
+                val actor = mockk<Villager>()
+                every { actor.world } returns spawn
+                every { actor.isValid } returns true
+                every { actor.isInvisible } returns false
+                every { actor.entityId } returns entityId
+                every { actor.x } returns at.x
+                every { actor.y } returns at.y
+                every { actor.z } returns at.z
+                every { actor.location } answers { Location(spawn, actor.x, actor.y, actor.z) }
+                every { player.canSee(actor) } returns true
+                every { actor.isTrackedBy(player) } returns true
+                every { player.hasLineOfSight(actor) } returns true
+                val npc = mockk<NPC> {
+                    every { isSpawned } returns true
+                    every { entity } returns actor
+                }
+                every { registry.getById(npcId) } returns npc
+                return actor
+            }
+            val mateo = buyer(439, 17, BuyerPoint(-53.5, 72.0, 57.5))
+            val makar = buyer(465, 18, BuyerPoint(-42.5, 71.0, -60.5))
             every { registry.getById(367) } returns null
             val order = ContractDeskOffer("minecraft:apple") { _, _ -> true }
             mockkObject(ContractsManager, NpcContractsGui)
@@ -81,6 +86,7 @@ class ContractBuyerRoutesTest {
                 every { ContractsManager.submissionsEnabled() } returns true
                 every { ContractsManager.deskOffers(any(), any(), null) } returns listOf(order)
                 every { NpcContractsGui.buyerName(any()) } returns "Матео"
+                every { NpcContractsGui.buyerName("furniture_orders") } returns "Макар"
                 ContractBuyerRoutes.enable(plugin)
                 ContractBuyerRoutes.start(player, "food_orders")
                 ContractBuyerRoutes.isActive(player, "food_orders") shouldBe true
@@ -94,7 +100,7 @@ class ContractBuyerRoutesTest {
                 pos = BuyerDesk.MATEO.approach
                 every { player.isSneaking } returns true
                 paper.performTicks(5)
-                ContractBuyerRoutes.highlights(player) shouldBe mapOf(17 to actor)
+                ContractBuyerRoutes.highlights(player) shouldBe mapOf(17 to mateo)
                 plain.serialize(bars.single().name()) shouldContain "Отпустите"
                 every { player.isSneaking } returns false
                 paper.performTicks(5)
@@ -113,7 +119,15 @@ class ContractBuyerRoutesTest {
                 ContractBuyerRoutes.start(player, "food_orders")
                 ContractBuyerRoutes.onChangedWorld(PlayerChangedWorldEvent(player, spawn))
                 ContractBuyerRoutes.isActive(player, "food_orders") shouldBe false
-                ContractBuyerRoutes.start(player, "food_orders")
+
+                pos = BuyerPoint(-51.5, 72.0625, -.5)
+                ContractBuyerRoutes.start(player, "furniture_orders")
+                plain.serialize(bars.last().name()) shouldContain "Макар · Мебельная мастерская · "
+                pos = BuyerDesk.MAKAR.approach
+                paper.performTicks(5)
+                ContractBuyerRoutes.highlights(player) shouldBe mapOf(18 to makar)
+                plain.serialize(bars.last().name()) shouldContain "«Сдать материалы»"
+                ContractOriginGate.canSubmit(player, "furniture_orders") shouldBe false
                 ContractBuyerRoutes.shutdown()
                 ContractBuyerRoutes.highlights(player) shouldBe null
                 verify(exactly = 4) { player.hideBossBar(any()) }

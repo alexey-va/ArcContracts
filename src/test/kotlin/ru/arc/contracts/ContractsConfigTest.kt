@@ -166,6 +166,22 @@ class ContractsConfigTest : StringSpec({
         }.message shouldBe "Invalid namespaced contract itemKey: "
     }
 
+    "the catalog accepts a full weekly plan across desks but not a 129th configured row" {
+        fun read(count: Int): ContractsConfig {
+            val root = Files.createTempDirectory("arc-contract-capacity")
+            Files.createDirectories(root.resolve("modules"))
+            Files.writeString(root.resolve("modules/contracts.yml"), buildString {
+                appendLine("mode: observe")
+                appendLine("orders:")
+                repeat(count) { appendLine("  entry_$it: {enabled: false}") }
+            })
+            return ContractsConfig.fromSnapshot(root).validated()
+        }
+        read(128).submissionNpcRoutes[465] shouldBe "furniture_orders"
+        shouldThrow<IllegalArgumentException> { read(129) }.message shouldBe
+            "At most 128 contracts may be configured"
+    }
+
     "rejects misspelled policy modes instead of silently falling back" {
         val root = Files.createTempDirectory("arc-contract-config")
         Files.createDirectories(root.resolve("modules"))

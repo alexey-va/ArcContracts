@@ -4,6 +4,7 @@ import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
+import org.bukkit.inventory.meta.SuspiciousStewMeta
 import ru.arc.core.Tasks
 import ru.arc.paper.playerstate.NativePaperPlayerDataPersistence
 import ru.arc.paper.playerstate.PaperPlayerDataPersistence
@@ -82,31 +83,45 @@ internal object PaperContractItems {
     const val CUSTOM_HARVEST = "arc:custom_harvest"
     const val CUSTOM_CATCH = "arc:custom_catch"
     val rawFishKeys = setOf("minecraft:cod", "minecraft:salmon", "minecraft:tropical_fish", "minecraft:pufferfish")
+    private val kitchenBases = setOf(Material.APPLE, Material.BREAD, Material.COOKIE, Material.COOKED_CHICKEN,
+        Material.COOKED_MUTTON, Material.GOLDEN_APPLE, Material.DRIED_KELP, Material.MUTTON, Material.WHEAT)
+    private val manual = setOf(Material.GOLDEN_APPLE, Material.ENCHANTED_GOLDEN_APPLE, Material.GOLDEN_CARROT,
+        Material.NETHERITE_INGOT, Material.NETHERITE_SCRAP)
+
+    fun manualOnly(stack: ItemStack): Boolean = stack.type in manual
+    fun manualOnly(itemKey: String): Boolean = itemKey.startsWith("minecraft:") && material(itemKey) in manual
+
     private val harvest = ContractFoodProvider("ItemsAdder", "dev.lone.itemsadder.api.CustomStack") { HarvestItems.ready() }
 
     fun material(itemKey: String): Material? {
-        if (itemKey == ANY_RAW_FISH || itemKey == CUSTOM_CATCH) return Material.COD
-        if (itemKey == CUSTOM_HARVEST) return Material.APPLE
-        if (!itemKey.startsWith("minecraft:")) return null
-        val material = Material.matchMaterial(itemKey.substringAfter(':')) ?: return null
+        if (itemKey == CUSTOM_CATCH) return Material.COD
+        if (itemKey == CUSTOM_HARVEST || itemKey == ContractKitchen.PRODUCE) return Material.APPLE
+        if (itemKey == ContractKitchen.PREPARED) return Material.BREAD
+        val key = ContractItemFamilies.members(itemKey)?.first() ?: itemKey
+        if (!key.startsWith("minecraft:")) return null
+        val material = Material.matchMaterial(key.substringAfter(':')) ?: return null
         return material.takeIf { it.isItem && !it.isAir }
     }
 
     fun available(itemKey: String): Boolean = when (itemKey) {
-        CUSTOM_HARVEST -> harvest.available()
+        CUSTOM_HARVEST, ContractKitchen.PRODUCE, ContractKitchen.PREPARED -> harvest.available()
         else -> true
     }
 
     /** A validated variant is a model identifier only. Never copy a player's metadata to a display. */
     fun previewKey(stack: ItemStack, acceptedKey: String?): String? = when (acceptedKey) {
-        CUSTOM_HARVEST -> harvest.read { HarvestItems.model(stack) } ?: acceptedKey
+        CUSTOM_HARVEST, ContractKitchen.PRODUCE, ContractKitchen.PREPARED ->
+            harvest.read { HarvestItems.model(stack) } ?: acceptedKey
         CUSTOM_CATCH -> CatchItems.model(stack)?.let { "$CUSTOM_CATCH/$it" } ?: acceptedKey
         else -> acceptedKey
     }
 
     /** Used only by the packet display. Never create an item for a player's inventory here. */
     fun preview(itemKey: String): ItemStack? = when {
-        itemKey.startsWith("customcrops:") -> harvest.read { HarvestItems.preview(itemKey) }
+        itemKey.startsWith("customcrops:") || ContractKitchen.group(itemKey) != null ->
+            harvest.read { HarvestItems.preview(itemKey) }
+        itemKey == ContractKitchen.PREPARED -> harvest.read { HarvestItems.preview(ContractKitchen.BREAD) }
+        itemKey == ContractKitchen.PRODUCE -> harvest.read { HarvestItems.preview(ContractKitchen.FRUIT) }
         itemKey.startsWith("$CUSTOM_CATCH/") -> itemKey.substringAfter('/').toIntOrNull()?.let(CatchItems::preview)
         itemKey == CUSTOM_HARVEST -> harvest.read { HarvestItems.preview() }
         itemKey == CUSTOM_CATCH -> CatchItems.preview()
@@ -116,14 +131,26 @@ internal object PaperContractItems {
     fun keyOf(stack: ItemStack): String? = when {
         stack.type.isAir || stack.amount <= 0 -> null
         stack.isSimilar(ItemStack(stack.type, stack.amount)) -> stack.type.key.toString()
-        stack.type == Material.APPLE && harvest.accepts(stack, HarvestItems::accepts) -> CUSTOM_HARVEST
+        stack.type == Material.SUSPICIOUS_STEW && plainStew(stack) -> stack.type.key.toString()
+        stack.type in kitchenBases -> harvest.read { HarvestItems.order(stack) }
         stack.type == Material.COD && CatchItems.accepts(stack) -> CUSTOM_CATCH
         else -> null
     }
 
-    fun matches(stack: ItemStack, material: Material, itemKey: String): Boolean =
-        (stack.type == material || itemKey == ANY_RAW_FISH && stack.type.key.toString() in rawFishKeys) &&
-            matchesKey(itemKey, keyOf(stack))
+    // A real crafted stew carries a flower effect. Compare the rest of the original stack unchanged.
+    private fun plainStew(stack: ItemStack): Boolean {
+        val copy = stack.clone()
+        val meta = copy.itemMeta as? SuspiciousStewMeta ?: return false
+        if (!meta.clearCustomEffects()) return false
+        copy.itemMeta = meta
+        return copy.isSimilar(ItemStack(Material.SUSPICIOUS_STEW))
+    }
+
+    fun matches(stack: ItemStack, material: Material, itemKey: String): Boolean {
+        if (stack.type != material && !matchesKey(itemKey, stack.type.key.toString()) &&
+            itemKey != ContractKitchen.PREPARED && itemKey != ContractKitchen.PRODUCE) return false
+        return matchesKey(itemKey, keyOf(stack))
+    }
 
     fun matchingOrders(offered: ItemStack, orders: List<ResourceContractPlayerView>) = matchingOrders(keyOf(offered), orders)
 
@@ -131,7 +158,7 @@ internal object PaperContractItems {
         orders.filter { matchesKey(it.contract.itemKey, key) }
 
     fun matchesKey(orderKey: String, stackKey: String?): Boolean =
-        if (orderKey == ANY_RAW_FISH) stackKey in rawFishKeys else orderKey == stackKey
+        ContractItemFamilies.members(orderKey)?.contains(stackKey) ?: (orderKey == stackKey)
 
     fun countMatching(player: Player, itemKey: String): Int {
         check(Bukkit.isPrimaryThread()) { "Contract inventory count must run on the Bukkit main thread" }

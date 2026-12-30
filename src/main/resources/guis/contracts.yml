@@ -3,7 +3,7 @@ defaults:
   dialog:
     inventory:
       title: "<#f4d87a><bold>Что я могу продать?"
-      button: "<#ffffff>Что я могу продать? ›"
+      button: "<#ffffff>Что я могу продать?"
       tooltip: "<#e8dfd2>Найти покупателей для вещей в инвентаре."
       book: "<#f4d87a>Книга заказов ›"
       book-tooltip: "<#e8dfd2>Посмотреть все заказы, цены и лимиты."
@@ -181,8 +181,8 @@ boards:
     list:
       title: "<dark_gray>Заказы кузницы"
       heading: "<gold><bold>Книга заказов кузницы"
-      description-1: "<gray>Нужны руда, уголь"
-      description-2: "<gray>и готовый металл."
+      description-1: "<gray>Сырьё, слитки и уголь"
+      description-2: "<gray>для кузницы."
       empty-lore: "<gray>Новые заказы появятся позже."
     detail:
       title: "<dark_gray>Сдать заказ кузнице"
@@ -207,6 +207,19 @@ boards:
         title: "<#f4d87a><bold>Продукты для бара"
       detail:
         purpose: "<#e8dfd2><use> по Матео → <#ffb277>«Сдать продукты»<#e8dfd2>."
+  furniture_orders:
+    desk-title: "<#20252b>Макар · Сдача при закрытии"
+    name: "Мастерская"
+    speaker: "Макар"
+    availability:
+      origin-required: "<yellow>Макар в мебельной мастерской на спавне"
+    dialog:
+      source:
+        tooltip: "<#e8dfd2>Макар покупает древесину, доски, нити, шерсть и кожу.\n<#e8dfd2>Открыто заказов · <orders>"
+      catalog:
+        title: "<#ffb277><bold>Заказы мастерской"
+      detail:
+        purpose: "<#e8dfd2><use> по Макару → <#ffb277>«Сдать материалы»<#e8dfd2>."
 
 list:
   info:
@@ -240,6 +253,13 @@ desk:
   custom-harvest: '<#e6fff3>Плоды с грядок любого качества. Семена не подходят.'
   custom-catch: '<#e6fff3>Особый улов любого размера, от сардины до тунца.'
   unknown-item: '<#e6fff3>Другие предметы'
+  prepared: '<#e6fff3>Блюда, выпечка и сладости из рецептов сервера.'
+  produce: '<#e6fff3>Фрукты, овощи и ингредиенты из рецептов сервера.'
+  logs: '<#e6fff3>Любая порода, включая обтёсанные брёвна и стебли.'
+  planks: '<#e6fff3>Подходят любые доски, включая бамбуковые.'
+  wool: '<#e6fff3>Подходит шерсть любого цвета.'
+  container: '<#e6fff3>Сдаётся вместе с тарой.'
+  manual: '<#ffb277>Ценные товары положите справа вручную.'
   plain-item: '<#e6fff3>Принимается обычный предмет без переименования.'
   accepting: '<#2bba43>Положите товар справа и закройте окно.'
   player-cap: '<#ff9f0f>Ваш лимит по этому заказу исчерпан.'

@@ -25,6 +25,7 @@ class ContractBuyerRouteMapTest {
             BuyerDesk.MATEO to BuyerPoint(-37.5, 72.0, 56.5),
             BuyerDesk.GRIGORY to BuyerPoint(57.5, 72.0, 48.5),
             BuyerDesk.MILA to BuyerPoint(45.5, 69.0, 60.5),
+            BuyerDesk.MAKAR to BuyerPoint(-37.5, 70.0, -47.5),
         )
         for (start in listOf(spawn, board)) for ((desk, entrance) in entrances) {
             val path = ContractBuyerRouteMap.path(start, desk)
@@ -34,10 +35,15 @@ class ContractBuyerRouteMapTest {
             } else {
                 (entrance in path.points) shouldBe true
                 if (start == board) {
-                    // The other buyers use the public front door and southern stairs.
+                    // The workshop branches off the northern stairs after exiting the auction.
                     (BuyerPoint(-47.5, 71.0, .5) in path.points) shouldBe true
-                    (BuyerPoint(-41.5, 70.0, 21.5) in path.points) shouldBe true
+                    val stairZ = if (desk == BuyerDesk.MAKAR) -19.5 else 21.5
+                    (BuyerPoint(-41.5, 70.0, stairZ) in path.points) shouldBe true
                 }
+            }
+            if (desk == BuyerDesk.MAKAR) {
+                (BuyerPoint(-29.5, 67.0, -20.5) in path.points) shouldBe true
+                (path.points.last().distance(BuyerPoint(-42.5, 71.0, -60.5)) <= 3.0) shouldBe true
             }
             path.points.last() shouldBe desk.approach
             path.pointAt(path.length + 1.0) shouldBe desk.approach
