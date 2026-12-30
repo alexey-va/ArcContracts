@@ -156,6 +156,9 @@ class ContractInventoryOffersGuiTest {
         val text = body()
         orders.forEach { text shouldContain "${it.contract.displayName} × 64" }
         screen.buttons.size shouldBe 6
+        screen.buttons.forEach { button ->
+            button.label.iterable(ComponentIteratorType.DEPTH_FIRST).count { it.font()?.asString() == "arc:dialog_button_icons" } shouldBe 1
+        }
         text shouldContain "Скупщик Григорий"
         BuyerDesk.GRIGORY.action shouldBe "«Продать ресурсы»"
         for (desk in BuyerDesk.entries) {

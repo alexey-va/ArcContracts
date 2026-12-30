@@ -226,9 +226,9 @@ object NpcContractsGui {
         buttons += layout.icon(PaperDialogButton(
             action("book"), dialogText("all", "inventory.book", "<#f4d87a>Книга заказов ›"),
             tooltip(dialogText("all", "inventory.book-tooltip", "<#e8dfd2>Посмотреть все заказы, цены и лимиты.")),
-            width = ACTION_WIDTH,
+            width = BUYER_ACTION_WIDTH,
         ) { showList(it.player, "all", 0) }, ContractBookLayout.BOOK)
-        if (buyers.isNullOrEmpty()) buttons += refreshButton(layout, "all") { showInventoryOffers(it) }
+        if (buyers.isNullOrEmpty()) buttons += refreshButton(layout, "all", BUYER_ACTION_WIDTH) { showInventoryOffers(it) }
         val screen = PaperDialogScreen(
             id = "contracts.inventory", title = layout.heading(title), externalTitle = title,
             body = listOf(layout.panel(*lines.toTypedArray())), buttons = buttons,
@@ -267,7 +267,7 @@ object NpcContractsGui {
                 if (route != RouteAction.STOP) deskMenuHint(group, layout) else null,
                 dialogText(group, "inventory.${route.key}-tooltip", route.tooltip),
             ),
-            width = ACTION_WIDTH,
+            width = if (index == null) ACTION_WIDTH else BUYER_ACTION_WIDTH,
         ) {
             if (routeAction(player, group) != route || route != RouteAction.STOP && !valid()) {
                 refresh()
@@ -297,11 +297,11 @@ object NpcContractsGui {
             old.view.contract.sameOrder(fresh.view.contract) && old.quantity == fresh.quantity && old.payoutMinor == fresh.payoutMinor
         }
 
-    private fun refreshButton(layout: ContractBookLayout, group: String, refresh: (Player) -> Unit) =
+    private fun refreshButton(layout: ContractBookLayout, group: String, width: Int = ACTION_WIDTH, refresh: (Player) -> Unit) =
         layout.icon(PaperDialogButton(
             action("refresh"), dialogText(group, "buttons.refresh", "<#f4d87a>Обновить заказы"),
             tooltip(dialogText(group, "catalog.refresh-tooltip", "<#e8dfd2>Проверить, появились ли новые заказы.")),
-            width = ACTION_WIDTH,
+            width = width,
         ) { refresh(it.player) }, ContractBookLayout.REFRESH)
 
     private fun showList(player: Player, group: String, requestedPage: Int, byHand: Boolean = false) {
@@ -953,6 +953,7 @@ object NpcContractsGui {
     private const val PAGE_SIZE = 6
     private const val BODY_WIDTH = ContractBookLayout.WIDTH
     private const val ACTION_WIDTH = 186
+    private const val BUYER_ACTION_WIDTH = 216
     private const val HALF_BUTTON_WIDTH = 150
     private val SOURCES = listOf("bank_orders", "forge_orders", "guild_orders", "food_orders", "furniture_orders", "all")
     private val WHITE = TextColor.color(0xFFFFFF)
