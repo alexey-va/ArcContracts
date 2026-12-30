@@ -145,10 +145,11 @@ menus:
       name: '<italic:false><#f4d87a><bold>Топ поставщиков недели'
       lore:
         - '<italic:false>'
-        - '<italic:false><#e6fff3>Кто сколько предметов сдал'
-        - '<italic:false><#e6fff3>во все контракты этой недели.'
+        - '<italic:false><#e6fff3>Сколько предметов сдал каждый игрок'
+        - '<italic:false><#e6fff3>по всем заказам за неделю.'
+        - '<italic:false><#b8b8b8>Обновление раз в 5 минут.'
         - '<italic:false>'
-        - '<italic:false><#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ <#b8b8b8>— посмотреть топ'
+        - '<italic:false><click> <#92bed8>Посмотреть топ'
     background:
       material: GRAY_STAINED_GLASS_PANE
       custom-model-data: 11000

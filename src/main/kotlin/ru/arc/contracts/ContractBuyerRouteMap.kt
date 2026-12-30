@@ -21,7 +21,7 @@ private fun at(x: Int, y: Number, z: Int) = BuyerPoint(x + .5, y.toDouble(), z +
 internal enum class BuyerDesk(val group: String, val place: String, val approach: BuyerPoint, val action: String) {
     ARTHUR("bank_orders", "Палата сделок", at(-59, 72, 12), "Открыть заказы"),
     MATEO("food_orders", "Бар", at(-52, 72, 57), "«Сдать продукты»"),
-    GRIGORY("guild_orders", "Гильдия", at(55, 72, 34), "«Сдать ресурсы»"),
+    GRIGORY("guild_orders", "Гильдия", at(55, 72, 34), "«Продать ресурсы»"),
     MILA("forge_orders", "Кузница", at(69, 70, 64), "Открыть заказы"),
 }
 

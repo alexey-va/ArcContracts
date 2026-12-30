@@ -155,6 +155,8 @@ class ContractInventoryOffersGuiTest {
         val text = body()
         orders.forEach { text shouldContain "${it.contract.displayName} × 64" }
         screen.buttons.size shouldBe 5
+        text shouldContain "Скупщик Григорий"
+        BuyerDesk.GRIGORY.action shouldBe "«Продать ресурсы»"
         for (desk in BuyerDesk.entries) {
             val name = NpcContractsGui.buyerName(desk.group)
             text shouldContain "$name · ${desk.place} · "

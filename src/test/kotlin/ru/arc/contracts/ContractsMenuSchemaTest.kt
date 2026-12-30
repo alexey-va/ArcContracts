@@ -56,6 +56,9 @@ class ContractsMenuSchemaTest : StringSpec({
             (0 until 6).flatMap { row -> (5..8).map { row * 9 + it } }
         layout.region(ContractsMenuSchema.CONTRACT_DESK_ORDERS).map { it.index } shouldBe
             (0 until 5).flatMap { row -> (0..3).map { row * 9 + it } } + listOf(46, 47)
+        layout.region(ContractsMenuSchema.CONTRACT_DESK_CONTENT) shouldBe
+            layout.region(ContractsMenuSchema.CONTRACT_DEPOSIT) + layout.region(ContractsMenuSchema.CONTRACT_DESK_ORDERS)
+        layout.region(ContractsMenuSchema.CONTRACT_DESK_CONTENT).distinct().size shouldBe 46
         layout.slot("sell").index shouldBe 4
         layout.slot("previous").index shouldBe 45
         layout.slot("next").index shouldBe 48

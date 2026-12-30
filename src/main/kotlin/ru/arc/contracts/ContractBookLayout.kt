@@ -20,6 +20,8 @@ internal class ContractBookLayout(player: Player) {
         else -> false
     }.let { if (it) DialogDecoration.library() else null }
 
+    val packed get() = theme != null
+
     fun heading(title: Component): Component {
         if (theme == null) return title
         val text = listOf(DialogHeading.H2, DialogHeading.H3).firstNotNullOfOrNull { face ->

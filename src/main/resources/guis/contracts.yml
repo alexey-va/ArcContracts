@@ -157,11 +157,12 @@ boards:
       detail:
         purpose: "<#e8dfd2>Металл и принадлежности для конторы."
   guild_orders:
-    desk-title: "<#20252b>Григорий · Сдача при закрытии"
+    desk-title: "<#20252b>Скупщик Григорий"
+    desk-action: '<#92bed8><click> <#e8dfd2>Продать ресурсы'
     name: "Гильдия"
-    speaker: "Григорий"
+    speaker: "Скупщик Григорий"
     availability:
-      origin-required: "<yellow>Сдача: Григорий в гильдии на спавне"
+      origin-required: "<yellow>Сдача: Скупщик Григорий в гильдии на спавне"
     detail:
       purpose: "<gray>Провизия и материалы для мастерских."
     dialog:
@@ -225,8 +226,9 @@ detail:
 
 desk:
   order-unavailable: '<#ff9f0f>Сейчас недоступен: <reason>'
-  top-loading: '<#b8b8b8>Загружаем поставщиков…'
+  top-loading: '<#b8b8b8>Собираем первые итоги недели.'
   top-unavailable: '<#b8b8b8>Топ временно недоступен.'
+  top-stale: '<#ffb277>Не удалось обновить топ.'
   top-empty: '<#b8b8b8>Пока нет подтверждённых сдач.'
   top-incomplete: '<#ff9f0f>Часть сдач ещё проверяется.'
   top-entry: '<#ffcd70><place>. <#e6fff3><player> <#b8b8b8>— <#ffcd70><quantity> шт.'
@@ -274,21 +276,22 @@ desk:
 
 weekly-top:
   title: '<#f4d87a><bold>Топ поставщиков недели'
-  loading: '<#e8dfd2>Загружаем поставщиков недели…'
-  failed: '<#ff6b61>Не удалось загрузить топ. Попробуйте ещё раз.'
+  loading: '<#e8dfd2>Собираем первые итоги недели.'
+  failed: '<#ff6b61>Не удалось загрузить топ. Повторим через 5 минут.'
   empty: '<#e8dfd2>Пока нет подтверждённых сдач.'
+  stale: '<#ffb277>Не удалось обновить топ. Показаны прошлые итоги этой недели.'
   incomplete: '<#ffb277>Часть сдач ещё проверяется.'
   period: '<#e8dfd2><start>–<end> · страница <page>/<pages>'
   headers:
-    place: '<#e8dfd2>№'
-    player: '<#e8dfd2>Игрок'
-    quantity: '<#e8dfd2>Сдано, шт.'
+    place: '<#e8c383>№'
+    player: '<#e8c383>Игрок'
+    quantity: '<#e8c383>Сдано, шт.'
   place: '<#f4d87a><place>'
   player: '<#ffffff><player>'
   quantity: '<#f4d87a><quantity>'
   back: '<#ffffff>‹ К сдаче товаров'
   back-tooltip: '<#e8dfd2>Вернуться к этому столу контрактов.'
   refresh: '<#ffffff>Обновить топ'
-  refresh-tooltip: '<#e8dfd2>Показать последние успешные сдачи.'
+  refresh-tooltip: '<#e8dfd2>Показать последнюю сводку. Итоги обновляются раз в 5 минут.'
   previous: '<#92bed8>Предыдущая страница'
   next: '<#92bed8>Следующая страница'

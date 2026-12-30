@@ -82,10 +82,11 @@ internal class ContractDeskStorage(
     }
 
     /** Called after the cloud chest has synchronously updated native slots/cursor. */
-    fun persistTransfer() {
-        if (!dirty) return
+    fun persistTransfer(): Boolean {
+        if (!dirty) return false
         persistence.persist(player)
         dirty = false
+        return true
     }
 
     fun returnItems() {

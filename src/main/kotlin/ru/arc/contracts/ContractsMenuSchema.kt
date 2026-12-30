@@ -5,6 +5,8 @@ import ru.arc.menu.MenuContract
 import ru.arc.menu.MenuElementId
 import ru.arc.menu.MenuId
 import ru.arc.menu.MenuRegionId
+import ru.arc.menu.MenuRegionKind
+import ru.arc.menu.MenuRegionLayout
 import ru.arc.paper.menu.PaperMenuConfiguration
 import ru.arc.paper.menu.PaperMenuConfigurationParser
 import ru.arc.paper.menu.PaperMenuTextContract
@@ -22,6 +24,7 @@ internal object ContractsMenuSchema {
     val CONTRACT_ORDERS = MenuRegionId.of("orders")
     val CONTRACT_DEPOSIT = MenuRegionId.of("contract-deposit")
     val CONTRACT_DESK_ORDERS = MenuRegionId.of("contract-orders")
+    val CONTRACT_DESK_CONTENT = MenuRegionId.of("contract-desk-content")
 
     private val layoutNames = CONTRACT_DESKS.values.mapTo(linkedSetOf()) { it.value }.apply {
         add(CONTRACTS_LIST.value)
@@ -75,7 +78,7 @@ internal object ContractsMenuSchema {
         "contract-desk-empty" to PaperMenuTextContract(),
         "contract-desk-previous" to PaperMenuTextContract(),
         "contract-desk-next" to PaperMenuTextContract(),
-        "contract-desk-weekly-top" to PaperMenuTextContract(),
+        "contract-desk-weekly-top" to PaperMenuTextContract(values = setOf("click")),
         "contracts-list-info" to PaperMenuTextContract(values = setOf("heading", "description-one", "description-two")),
         "contracts-list-empty" to PaperMenuTextContract(values = setOf("empty")),
         "contracts-order" to PaperMenuTextContract(
@@ -127,7 +130,7 @@ internal object ContractsMenuSchema {
             .filterNot(referencedTemplates::contains)
             .forEach { config.removeKey("$TEMPLATE_ROOT.$it") }
 
-        return PaperMenuConfigurationParser.require(
+        val configuration = PaperMenuConfigurationParser.require(
             config = config,
             layoutRoot = LAYOUT_ROOT,
             templateRoot = TEMPLATE_ROOT,
@@ -135,5 +138,17 @@ internal object ContractsMenuSchema {
             requiredTemplates = dynamicTemplates,
             textContracts = textContracts,
         )
+
+        // Cloud storage treats only the backing snapshot as transferable. Its remaining logical
+        // slots hold read-only decorations, populated before Paper opens the inventory.
+        val catalog = configuration.catalog
+        val desk = catalog.require(CONTRACT_DESKS.getValue(ContractDeskLayout.ROWS))
+        val tray = desk.regions.getValue(CONTRACT_DEPOSIT)
+        val orders = desk.regions.getValue(CONTRACT_DESK_ORDERS)
+        require(tray.kind == MenuRegionKind.CONTENT && tray.slots.size == ContractDeskLayout.DEPOSIT_CAPACITY)
+        require(orders.kind == MenuRegionKind.CONTENT && orders.slots.size == ContractDeskLayout.ORDERS_PER_PAGE)
+        val content = MenuRegionLayout(CONTRACT_DESK_CONTENT, tray.slots + orders.slots, MenuRegionKind.GROUP)
+        val combined = desk.copy(regions = desk.regions + (content.id to content))
+        return configuration.copy(catalog = catalog.copy(layouts = catalog.layouts + (desk.id to combined)))
     }
 }

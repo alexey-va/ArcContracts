@@ -27,7 +27,11 @@ import org.bukkit.entity.Villager
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
+import org.bukkit.event.EventHandler
+import org.bukkit.event.EventPriority
+import org.bukkit.event.Listener
 import org.bukkit.event.inventory.InventoryCloseEvent
+import org.bukkit.event.inventory.InventoryOpenEvent
 import org.bukkit.event.inventory.InventoryType
 import org.bukkit.event.player.PlayerResourcePackStatusEvent.Status
 import org.bukkit.inventory.ItemStack
@@ -80,10 +84,10 @@ class NpcContractDepositGuiTest {
         ContractsRuntime.install(plugin, TestHostConfiguration(dataRoot), null, null, ru.arc.config.ConfigManager.empty())
         ContractsMenus.initialize(plugin, dataRoot)
         mockkObject(ContractWeeklyLeaderboardGui)
-        every { ContractWeeklyLeaderboardGui.load(any(), any()) } returns CompletableFuture.completedFuture(
-            ContractWeeklyLeaderboardGui.Loaded(ContractWeeklyLeaderboard(
-                ContractRotation.weekStart(System.currentTimeMillis()), emptyList(), emptyMap()), 0, emptyMap()),
-        )
+        val empty = ContractWeeklyLeaderboardGui.Loaded(ContractWeeklyLeaderboard(
+            ContractRotation.weekStart(System.currentTimeMillis()), emptyList(), emptyMap()), 0, emptyMap())
+        every { ContractWeeklyLeaderboardGui.load(any(), any()) } returns CompletableFuture.completedFuture(empty)
+        every { ContractWeeklyLeaderboardGui.current() } returns ContractWeeklyLeaderboardCache.Current(empty)
     }
 
     @AfterEach
@@ -563,13 +567,13 @@ class NpcContractDepositGuiTest {
 
     @Test
     fun `completed selected orders stay as barriers with their own weekly leaders and cannot be submitted`() {
-        val player = server.addPlayer("Visitor")
+        val player = BookReader(server).also { server.addPlayer(it) }
         val orderLeader = server.addPlayer("StoneLeader")
         val globalLeader = server.addPlayer("GlobalLeader")
         val base = foodOrder(playerRemaining = 0)
         val completed = base.copy(contract = base.contract.copy(status = ContractStatus.COMPLETED.label,
             acceptedQuantity = 1536, remainingQuantity = 0), playerAcceptedQuantity = 10)
-        every { ContractWeeklyLeaderboardGui.load(any(), any()) } returns CompletableFuture.completedFuture(
+        every { ContractWeeklyLeaderboardGui.current() } returns ContractWeeklyLeaderboardCache.Current(
             ContractWeeklyLeaderboardGui.Loaded(ContractWeeklyLeaderboard(
                 ContractRotation.weekStart(System.currentTimeMillis()),
                 listOf(ContractWeeklyLeaderboard.Entry(globalLeader.uniqueId.toString(), 9000)),
@@ -614,12 +618,12 @@ class NpcContractDepositGuiTest {
                 "name" to previewText(item.itemMeta.displayName()!!),
                 "lore" to item.itemMeta.lore()!!.map(::previewText), "material" to item.type.name,
             ))
-            every { ContractWeeklyLeaderboardGui.load(any(), any()) } returns CompletableFuture.failedFuture(IllegalStateException("fixture refresh failure"))
+            every { ContractWeeklyLeaderboardGui.current() } returns ContractWeeklyLeaderboardCache.Current(failed = true)
             server.scheduler.performTicks(101)
             val unavailableLore = view.topInventory.getItem(0)!!.plainLore().joinToString("\n")
             unavailableLore.contains("Топ временно недоступен") shouldBe true
             unavailableLore.contains("StoneLeader") shouldBe false
-            every { ContractWeeklyLeaderboardGui.load(any(), any()) } returns CompletableFuture.completedFuture(
+            every { ContractWeeklyLeaderboardGui.current() } returns ContractWeeklyLeaderboardCache.Current(
                 ContractWeeklyLeaderboardGui.Loaded(ContractWeeklyLeaderboard(
                     ContractRotation.weekStart(System.currentTimeMillis()), emptyList(), emptyMap()), 0, emptyMap()),
             )
@@ -819,6 +823,21 @@ class NpcContractDepositGuiTest {
     }
 
     @Test
+    fun `opening the weekly top then escaping before navigation returns ready items without a sale`() = withSaleDesk {
+        button("fill")
+        staged() shouldBe 10
+        button("weekly-top", wait = false)
+        close()
+        held() shouldBe 15
+        staged() shouldBe 0
+        paid shouldBe emptyList()
+        open()
+        close()
+        held() shouldBe 15
+        paid shouldBe emptyList()
+    }
+
+    @Test
     fun `return button wins even if Escape cancels the queued button task`() = withSaleDesk {
         for (wait in listOf(false, true)) {
             button("fill")
@@ -881,6 +900,13 @@ class NpcContractDepositGuiTest {
         try {
             server.scheduler.cancelTasks(plugin) // Isolate the desk from unrelated boot-time NPC tasks.
             NpcContractDepositGui.start(offlinePlayers = PaperOfflinePlayerData(dataRoot))
+            var opening: List<ItemStack?> = emptyList()
+            server.pluginManager.registerEvents(object : Listener {
+                @EventHandler(priority = EventPriority.LOWEST)
+                fun beforeOpen(event: InventoryOpenEvent) {
+                    if (event.player === player) opening = event.inventory.contents.map { it?.clone() }
+                }
+            }, plugin)
             for (group in listOf("food_orders", "forge_orders", "bank_orders", "guild_orders")) {
                 val definition = ResourceContractDefinition("order_$group", "Треска", "minecraft:cod",
                     ContractFunding.SERVER_ENVELOPE, 1000, Long.MAX_VALUE, 100, 500_000, 1536, 1536,
@@ -909,7 +935,6 @@ class NpcContractDepositGuiTest {
                 player.inventory.clear()
                 player.inventory.setItem(0, ItemStack(Material.COD, 64)) // Unoffered stock must remain.
                 NpcContractDepositGui.open(player, group)
-                server.scheduler.performTicks(1) // Complete the independent, read-only leaderboard refresh.
                 val inventoryView = player.openInventory
                 val top = inventoryView.topInventory
                 top.size shouldBe 54
@@ -917,11 +942,29 @@ class NpcContractDepositGuiTest {
                     "food_orders" -> "Матео · Сдача при закрытии"
                     "forge_orders" -> "Мила · Сдача при закрытии"
                     "bank_orders" -> "Артур · Сдача при закрытии"
-                    else -> "Григорий · Сдача при закрытии"
+                    else -> "Скупщик Григорий"
                 }
                 val layout = ContractsMenus.current().catalog.require(ContractsMenuSchema.CONTRACT_DESKS.getValue(6))
                 val deposits = layout.region(ContractsMenuSchema.CONTRACT_DEPOSIT).map { it.index }
                 deposits shouldBe (0 until 6).flatMap { row -> (5..8).map { row * 9 + it } }
+                opening shouldBe top.contents.toList()
+                opening[0]!!.type shouldBe Material.COD
+                opening[22]!!.type shouldBe Material.HOPPER
+                opening[31]!!.type shouldBe Material.CHEST
+                opening[49]!!.type shouldBe Material.GOLD_INGOT
+                opening[49]!!.plainLore().last().contains("Посмотреть топ") shouldBe true
+                opening[49]!!.plainLore().last().contains("<click>") shouldBe false
+                opening[0]!!.plainLore().any { "Пока нет подтверждённых" in it } shouldBe true
+                deposits.all { opening[it] == null } shouldBe true
+                for (click in listOf(ClickType.LEFT, ClickType.SHIFT_LEFT, ClickType.NUMBER_KEY, ClickType.DOUBLE_CLICK)) {
+                    val event = InventoryClickEvent(inventoryView, InventoryType.SlotType.CONTAINER,
+                        0, click, InventoryAction.PICKUP_ALL)
+                    server.pluginManager.callEvent(event)
+                    event.isCancelled shouldBe true
+                    top.contents.toList() shouldBe opening
+                    inventoryView.cursor.type.isAir shouldBe true
+                    player.inventory.getItem(0) shouldBe ItemStack(Material.COD, 64)
+                }
                 deposits.forEachIndexed { index, slot ->
                     val offered = ItemStack(Material.COD, index + 1)
                     inventoryView.setCursor(offered)
@@ -939,7 +982,7 @@ class NpcContractDepositGuiTest {
                 fun clickPage(slot: Int) {
                     server.pluginManager.callEvent(InventoryClickEvent(inventoryView,
                         InventoryType.SlotType.CONTAINER, slot, ClickType.LEFT, InventoryAction.PICKUP_ALL))
-                    server.scheduler.performTicks(2) // Core dispatches the click, then the top completes on its own tick.
+                    server.scheduler.performTicks(2) // Core dispatches navigation after the click event.
                 }
                 assertArrows()
                 val firstOrder = top.getItem(0)!!.clone()
@@ -968,6 +1011,8 @@ class NpcContractDepositGuiTest {
                 saleCalls shouldBe 0
                 top.getItem(46)!!.type shouldBe Material.LIGHT_GRAY_STAINED_GLASS_PANE
                 top.getItem(46)!!.itemMeta.hasCustomModelData() shouldBe false
+                val action = if (group == "guild_orders") "Продать ресурсы" else "Сдать сейчас"
+                top.getItem(layout.slot("sell").index)!!.plainLore().last().contains(action) shouldBe true
                 fun sell() = server.pluginManager.callEvent(InventoryClickEvent(inventoryView,
                     InventoryType.SlotType.CONTAINER, layout.slot("sell").index, ClickType.LEFT, InventoryAction.PICKUP_ALL))
                 sell()

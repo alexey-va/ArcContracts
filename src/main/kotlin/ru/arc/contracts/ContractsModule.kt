@@ -129,8 +129,10 @@ object ContractsManager {
     fun serverWeeklyBudgetMinor(): Long = configRef.get()?.serverWeeklyBudgetMinor ?: 0L
     fun suspendAdmission() { accepting = false }
 
-    /** Worker-only aggregation, serialized with submissions so an in-flight commit cannot enter the top. */
-    internal fun weeklyLeaderboard(): CompletableFuture<ContractWeeklyLeaderboard> {
+    internal fun weeklyLeaderboard(): CompletableFuture<ContractWeeklyLeaderboard> = withWeeklyLeaderboard { it }
+
+    /** Serialize the snapshot with submissions. Resolve offline names on the same IO scope after releasing the lock. */
+    internal fun <T> withWeeklyLeaderboard(prepare: suspend (ContractWeeklyLeaderboard) -> T): CompletableFuture<T> {
         val currentScope = submissionScope
         val currentRepo = repo
         val currentJournal = journalRepo
@@ -139,12 +141,13 @@ object ContractsManager {
             return CompletableFuture.failedFuture(IllegalStateException("Contract leaderboard is unavailable"))
         }
         return currentScope.future {
-            currentMutex.withLock {
+            val leaderboard = currentMutex.withLock {
                 check(isAvailable() && repo === currentRepo && journalRepo === currentJournal) {
                     "Contract leaderboard generation has retired"
                 }
                 ContractWeeklyLeaderboard.calculate(currentRepo.allNow(), currentJournal.allNow(), System.currentTimeMillis())
             }
+            prepare(leaderboard)
         }
     }
 
@@ -435,8 +438,10 @@ object ContractsManager {
         failure?.let { throw it }
     }
 
+    internal fun storesReady(): Boolean = accepting && repo != null && journalRepo != null
+
     @JvmStatic
-    fun isAvailable(): Boolean = ContractsRuntime.isAdmissionReady() && accepting && repo != null && journalRepo != null
+    fun isAvailable(): Boolean = ContractsRuntime.isAdmissionReady() && storesReady()
 
     /** Read previously published aggregates only. The worker owns repository access and audit validation. */
     internal fun commandState(): ContractsCommandState {
