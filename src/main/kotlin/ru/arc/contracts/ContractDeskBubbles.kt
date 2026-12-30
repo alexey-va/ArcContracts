@@ -128,6 +128,8 @@ internal class ContractDeskBubbles(private val plugin: Plugin) {
     private fun offers(group: String, now: Long) =
         ContractsManager.deskOffers(group, now).filter { PaperContractItems.available(it.itemKey) }
 
+    fun routeChanged(player: Player) = highlights.mark(player)
+
     /** Recheck a changed hand on the next tick. Do not iterate over other players or whole inventories. */
     private fun refreshHands(ids: Set<UUID>) {
         if (!ContractsManager.submissionsEnabled() || missingProvider() != null || !CitizensAPI.hasImplementation()) {

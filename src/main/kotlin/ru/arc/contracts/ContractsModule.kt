@@ -74,6 +74,8 @@ data class ResourceContractPlayerView(
     val pricingDefinition: ResourceContractDefinition? = null,
     val pricingSupply: Long = 0L,
     val pricingAt: Long = 0L,
+    val weeklyBudgetMinor: Long = Long.MAX_VALUE,
+    val acceptsPlayer: Boolean = true,
 )
 
 sealed interface SeasonDungeonLaunchPreparationOutcome {
@@ -121,6 +123,7 @@ object ContractsManager {
     @Volatile private var journalAuditFailed = false
     private val journalAuditCache = ContractSubmissionJournalAudit.Cache()
     private val refreshPending = java.util.concurrent.atomic.AtomicBoolean()
+    private val readModelLock = Any()
 
     fun enabled(): Boolean = configRef.get()?.enabled == true
     fun serverWeeklyBudgetMinor(): Long = configRef.get()?.serverWeeklyBudgetMinor ?: 0L
@@ -624,7 +627,7 @@ object ContractsManager {
     @JvmStatic
     fun quote(player: Player, contractId: String, requestedQuantity: Int): ContractSubmissionQuote? {
         check(Bukkit.isPrimaryThread()) { "Contract quotes must be created on the main thread" }
-        if (!submissionsEnabled()) return null
+        if (!canQuoteResources()) return null
         val now = System.currentTimeMillis()
         val runtime = currentRuntimeViews(now).firstOrNull { it.definition.id == contractId } ?: return null
         val definition = runtime.definition
@@ -721,58 +724,63 @@ object ContractsManager {
             return result.apply { complete(ContractSubmissionOutcome.Rejected(SubmissionRejection.INVALID_REQUEST)) }
         }
         currentScope.launch(ContractSeller(playerId, player.name)) {
-            try {
-                val outcome =
-                    currentMutex.withLock {
-                        val submitted =
-                            if (!submissionsEnabled()) {
-                                ContractSubmissionOutcome.Unavailable(submissionId)
-                            } else if (!seasonResourceStageOpen(definition)) {
-                                ContractSubmissionOutcome.Rejected(SubmissionRejection.PROJECT_STAGE_LOCKED)
-                            } else {
-                                val currentRepo = requireNotNull(repo)
-                                val stateId = ResourceContractRecord.stateId(definition.id, definition.windowStartsAt)
-                                if (currentRepo.getNow(stateId) == null) {
-                                    currentRepo.markDirty(ResourceContractRecord.empty(definition))
-                                    currentRepo.saveDirty().getOrThrow()
-                                }
-                                coordinator.submit(
-                                    definition,
-                                    submissionId,
-                                    playerId.toString(),
-                                    quote.quantity,
-                                    policy,
-                                    quote = quote,
-                                    availableNetworkBudgetMinor = remainingWeeklyBudget(System.currentTimeMillis()),
-                                    inventorySlots = inventorySlots,
-                                    offeredInventory = offeredInventory,
-                                )
+            val outcome = try {
+                currentMutex.withLock {
+                    val submitted =
+                        if (!submissionsEnabled()) {
+                            ContractSubmissionOutcome.Unavailable(submissionId)
+                        } else if (!seasonResourceStageOpen(definition)) {
+                            ContractSubmissionOutcome.Rejected(SubmissionRejection.PROJECT_STAGE_LOCKED)
+                        } else {
+                            val currentRepo = requireNotNull(repo)
+                            val stateId = ResourceContractRecord.stateId(definition.id, definition.windowStartsAt)
+                            if (currentRepo.getNow(stateId) == null) {
+                                currentRepo.markDirty(ResourceContractRecord.empty(definition))
+                                currentRepo.saveDirty().getOrThrow()
                             }
-                        publishResourceContractCommitted(quote.contractId, submitted)
-                        val projected =
-                            if (submitted is ContractSubmissionOutcome.Committed ||
-                                submitted is ContractSubmissionOutcome.Duplicate
-                            ) {
-                                runCatching { reconcileSeasonResources() }.isSuccess
-                            } else {
-                                true
-                            }
-                        if (currentJournal != null) {
-                            try {
-                                pruneTerminalJournals(currentJournal, System.currentTimeMillis())
-                            } catch (failure: Throwable) {
-                                ContractsRuntime.logError("Contract journal retention failed after submission", failure)
-                            }
+                            coordinator.submit(
+                                definition,
+                                submissionId,
+                                playerId.toString(),
+                                quote.quantity,
+                                policy,
+                                quote = quote,
+                                availableNetworkBudgetMinor = remainingWeeklyBudget(System.currentTimeMillis()),
+                                inventorySlots = inventorySlots,
+                                offeredInventory = offeredInventory,
+                            )
                         }
-                        if (projected) submitted else ContractSubmissionOutcome.ManualReview(submissionId)
+                    publishResourceContractCommitted(quote.contractId, submitted)
+                    val projected =
+                        if (submitted is ContractSubmissionOutcome.Committed ||
+                            submitted is ContractSubmissionOutcome.Duplicate
+                        ) {
+                            runCatching { reconcileSeasonResources() }.isSuccess
+                        } else {
+                            true
+                        }
+                    if (currentJournal != null) {
+                        try {
+                            pruneTerminalJournals(currentJournal, System.currentTimeMillis())
+                        } catch (failure: Throwable) {
+                            ContractsRuntime.logError("Contract journal retention failed after submission", failure)
+                        }
                     }
-                result.complete(outcome)
+                    if (projected) submitted else ContractSubmissionOutcome.ManualReview(submissionId)
+                }
             } catch (failure: Throwable) {
                 ContractsRuntime.logError("Contract submission {} stopped unexpectedly", submissionId, failure)
-                result.complete(ContractSubmissionOutcome.ManualReview(submissionId))
+                ContractSubmissionOutcome.ManualReview(submissionId)
+            }
+            // This IO worker must publish the committed revision before the next batch can quote.
+            // A coalesced background refresh may already have captured the previous state.
+            try {
+                if (outcome is ContractSubmissionOutcome.Committed) refreshReadModels() else publishMetrics()
+            } catch (failure: Throwable) {
+                ContractsRuntime.logError("Contract read model refresh failed after submission", failure)
             } finally {
                 inFlight.remove(playerId)
-                publishMetrics()
+                result.complete(outcome)
             }
         }
         return result
@@ -1035,10 +1043,11 @@ object ContractsManager {
         return currentRuntimeViews(now).map { it.view }
     }
 
+    private fun canQuoteResources(): Boolean =
+        submissionsEnabled() && !journalAuditFailed && readJournal.available && readJournal.capacityRemaining > 0
+
     internal fun deskOffers(group: String, now: Long, heldKey: String? = null): List<ContractDeskOffer> {
-        if (!submissionsEnabled() || journalAuditFailed || !readJournal.available || readJournal.capacityRemaining <= 0) {
-            return emptyList()
-        }
+        if (!canQuoteResources()) return emptyList()
         val weeklyBudget = (readSummary["remainingWeeklyBudgetMinor"] as? Number)?.toLong() ?: return emptyList()
         return readViews.mapNotNull { order ->
             if (order.definition.group != group) return@mapNotNull null
@@ -1056,6 +1065,8 @@ object ContractsManager {
         policy: ContractRankPolicy = ContractRankPolicy.IDENTITY,
     ): List<ResourceContractPlayerView> {
         val playerKey = playerId.toString()
+        val budget = (readSummary["remainingWeeklyBudgetMinor"] as? Number)?.toLong() ?: 0L
+        val acceptingOrders = !isLeader() || canQuoteResources()
         return currentRuntimeViews(now)
             .asSequence()
             .filter { group == null || it.definition.group == group }
@@ -1080,6 +1091,9 @@ object ContractsManager {
                     pricingDefinition = runtime.definition,
                     pricingSupply = runtime.view.acceptedQuantity + runtime.view.reservedQuantity,
                     pricingAt = now,
+                    weeklyBudgetMinor = budget,
+                    acceptsPlayer = acceptingOrders && seasonResourceStageOpen(runtime.definition) &&
+                        (runtime.view.contributors < ResourceContractState.MAX_TRACKED_PLAYERS || accepted > 0 || reserved > 0),
                 )
             }.toList()
     }
@@ -1480,7 +1494,7 @@ object ContractsManager {
     }
 
     /** Worker-only; ready getters never validate or decode persisted item payloads. */
-    internal fun refreshReadModels() {
+    internal fun refreshReadModels() = synchronized(readModelLock) {
         val now = System.currentTimeMillis()
         val records = journalRepo?.allNow()
         val journal = try {

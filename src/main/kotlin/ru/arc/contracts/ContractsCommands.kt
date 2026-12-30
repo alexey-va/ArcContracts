@@ -40,8 +40,11 @@ internal class ContractsCommands(
                 showAdmin(sender, snapshot())
             }
             "status", "list" -> showBoard(sender)
-            "open", "menu", "меню" -> openBoard(sender, args)
-            "hand", "рука" -> openBoard(sender, args, byHand = true)
+            "open", "menu", "меню" -> openBoard(sender) {
+                NpcContractsGui.openList(it, args.getOrNull(1)?.trim()?.lowercase() ?: "all")
+            }
+            "hand", "рука" -> openBoard(sender, NpcContractsGui::openHand)
+            "inventory", "инвентарь" -> openBoard(sender, NpcContractsGui::openInventoryOffers)
             "donate", "вклад" -> donateCash(sender, args)
             "pass", "пропуск" -> buyPass(sender, args)
             "launch", "экспедиция" -> launchDungeon(sender, args)
@@ -53,7 +56,7 @@ internal class ContractsCommands(
     fun complete(sender: CommandSender, args: Array<String>): List<String> = when (args.size) {
         1 -> buildList {
             add("status")
-            if (sender is Player) addAll(listOf("open", "hand", "donate", "pass", "launch", "trophy"))
+            if (sender is Player) addAll(listOf("open", "hand", "inventory", "donate", "pass", "launch", "trophy"))
             if (canAdmin(sender)) add("admin")
             if (localConsole(sender)) add("debug")
         }.matching(args[0])
@@ -90,14 +93,13 @@ internal class ContractsCommands(
         sender.sendMessage(TextUtils.mm("<aqua>/arc contracts status <gray>— заказы и сроки"))
     }
 
-    private fun openBoard(sender: CommandSender, args: Array<String>, byHand: Boolean = false) {
+    private inline fun openBoard(sender: CommandSender, open: (Player) -> Unit) {
         val player = sender as? Player
         if (player == null) {
             sender.sendMessage(TextUtils.mm("<red>Открыть книгу заказов может только игрок."))
             return
         }
-        if (byHand) NpcContractsGui.openHand(player)
-        else NpcContractsGui.openList(player, args.getOrNull(1)?.trim()?.lowercase() ?: "all")
+        open(player)
     }
 
     private fun showBoard(sender: CommandSender) {
@@ -290,7 +292,7 @@ internal class ContractsCommands(
 
     private fun sendUsage(sender: CommandSender) {
         sender.sendMessage(
-            TextUtils.mm("<gray>/arc contracts [open|hand|status]\n" +
+            TextUtils.mm("<gray>/arc contracts [open|hand|inventory|status]\n" +
                 "  /arc contracts donate <этап> <сумма>\n" +
                 "  /arc contracts [pass|launch] <данж>\n" +
                 "  /arc contracts trophy <количество>"),

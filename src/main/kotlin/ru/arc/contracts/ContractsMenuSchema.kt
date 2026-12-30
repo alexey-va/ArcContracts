@@ -45,7 +45,7 @@ internal object ContractsMenuSchema {
     val contracts: Map<MenuId, MenuContract> = linkedMapOf(
         *CONTRACT_DESKS.values.map { menu ->
             menu to MenuContract(
-                requiredElements = if (menu == CONTRACT_DESKS.getValue(6)) elements("sell", "previous", "next", "weekly-top")
+                requiredElements = if (menu == CONTRACT_DESKS.getValue(6)) elements("sell", "previous", "next", "weekly-top", "fill", "take-back")
                     else elements("sell", "previous", "next"),
                 requiredRegions = setOf(CONTRACT_DEPOSIT, CONTRACT_DESK_ORDERS),
             )
@@ -70,6 +70,8 @@ internal object ContractsMenuSchema {
         "contract-desk-sell" to PaperMenuTextContract(
             values = setOf("name", "status", "page"), repeats = mapOf("details" to setOf("line")),
         ),
+        "contract-desk-fill" to PaperMenuTextContract(),
+        "contract-desk-take-back" to PaperMenuTextContract(),
         "contract-desk-empty" to PaperMenuTextContract(),
         "contract-desk-previous" to PaperMenuTextContract(),
         "contract-desk-next" to PaperMenuTextContract(),

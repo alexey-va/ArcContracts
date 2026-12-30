@@ -226,6 +226,17 @@ class ContractDeskStorageTest : StringSpec({
             mockkObject(ContractOriginGate)
             try {
                 every { ContractOriginGate.canSubmit(player, "forge_orders") } returns true
+                storage.recoveryOnly shouldBe true
+                storage.pending = true
+                storage.prepare("minecraft:raw_iron", 5) shouldBe null
+                storage.pending = false
+                // Only an explicit withdrawal and new deposit can make recovered goods saleable.
+                player.inventory.setItem(0, null)
+                storage.returnItems()
+                storage.recoveryOnly shouldBe false
+                player.inventory.getItem(0) shouldBe offered[0]
+                player.inventory.setItem(0, null)
+                storage.compareAndSet(storage.snapshot(), offered) shouldBe true
                 storage.pending = true
                 val prepared = storage.prepare("minecraft:raw_iron", 5)!!
                 failSave = true

@@ -21,10 +21,10 @@ object ContractQuantitySelector {
         val effectiveQuote = marketQuote ?: view.pricingDefinition?.let {
             ContractMarketQuoteData(it, view.pricingSupply, view.pricingAt)
         }
-        val budgetRemaining = (contract.budgetMinor - contract.spentMinor - contract.reservedMinor).coerceAtLeast(0L)
+        val budgetRemaining = minOf(view.weeklyBudgetMinor, contract.budgetMinor - contract.spentMinor - contract.reservedMinor).coerceAtLeast(0L)
         val maximum =
             minOf(
-                availableItems.coerceAtLeast(0).toLong(),
+                if (view.acceptsPlayer) availableItems.coerceAtLeast(0).toLong() else 0L,
                 view.maxSubmissionQuantity.toLong(),
                 view.playerRemainingQuantity,
                 contract.remainingQuantity,

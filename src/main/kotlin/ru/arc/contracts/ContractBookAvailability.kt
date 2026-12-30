@@ -33,9 +33,10 @@ enum class ContractBookAvailability(val messageKey: String, val fallback: String
             view.contract.status != ContractStatus.OPEN.label -> CLOSED
             view.contract.remainingQuantity < view.minSubmissionQuantity -> COMPLETED
             view.playerRemainingQuantity < view.minSubmissionQuantity -> PLAYER_CAP
+            !view.acceptsPlayer -> UNAVAILABLE
             !PaperContractItems.available(view.contract.itemKey) -> if (originAllowed) UNAVAILABLE else ORIGIN_REQUIRED
+            !ContractQuantitySelector.select(view, view.minSubmissionQuantity).canSubmit -> BUDGET_EXHAUSTED
             available < view.minSubmissionQuantity -> ITEMS_MISSING
-            !ContractQuantitySelector.select(view, available).canSubmit -> BUDGET_EXHAUSTED
             !originAllowed -> ORIGIN_REQUIRED
             !quoteAvailable -> UNAVAILABLE
             else -> READY

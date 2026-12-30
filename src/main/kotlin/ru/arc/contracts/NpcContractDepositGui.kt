@@ -10,6 +10,7 @@ import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.HandlerList
 import org.bukkit.event.Listener
+import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.inventory.ItemStack
@@ -26,7 +27,7 @@ import ru.arc.paper.player.PaperOfflinePlayerData
 import ru.arc.util.TextUtils
 import java.util.UUID
 
-/** Common NPC desk: native cloud-chest input, explicit sale, durable contract escrow. */
+/** Common NPC desk: native cloud-chest input, player-initiated close, durable contract escrow. */
 object NpcContractDepositGui : Listener {
     private val sessions = mutableMapOf<UUID, Desk>()
     private val processing = mutableSetOf<UUID>()
@@ -40,6 +41,8 @@ object NpcContractDepositGui : Listener {
         var weeklyTop: ContractWeeklyLeaderboardGui.Loaded? = null
         var topLoading = false
         var topFailed = false
+        var returnRequested = false
+        var preview: List<ItemStack?> = emptyList()
     }
     private data class SaleResult(
         val quantity: Long,
@@ -61,7 +64,7 @@ object NpcContractDepositGui : Listener {
     }
     fun shutdown() {
         ContractWeeklyLeaderboardGui.shutdown()
-        sessions.values.toList().forEach { it.session.close() }
+        sessions.values.toList().forEach { it.returnRequested = true; it.session.close() }
         tasks?.close()
         tasks = null
         HandlerList.unregisterAll(this)
@@ -75,11 +78,12 @@ object NpcContractDepositGui : Listener {
         val orders = views(player, group)
         val geometry = ContractDeskLayout.calculate(orders.size)
         val storage = ContractDeskStorage(player, group, { offered -> matchingOrders(offered, views(player, group)).isNotEmpty() })
+        storage.recover()
         val desk = Desk(player, group, storage, geometry.rows).apply { page = requestedPage }
         ContractsMenus.closeDialog(player)
         desk.session = ContractsMenus.openStorage(player, desk.menu, ContractsMenuSchema.CONTRACT_DEPOSIT, storage,
             PaperCloudStorageContent(
-                title = TextUtils.mm(config.string("boards.$group.desk-title", "<#20252b>Заказы")),
+                title = TextUtils.mm(config.string("boards.$group.desk-title", "<#20252b>Заказы · Сдача при закрытии")),
                 background = ContractsMenus.background(desk.menu),
                 buttons = mapOf(
                     MenuElementId.of("sell") to PaperCloudStorageButton(sellButton(desk, orders, geometry.pageCount)) { sell(desk) },
@@ -99,6 +103,7 @@ object NpcContractDepositGui : Listener {
                 },
             ))
         sessions[player.uniqueId] = desk
+        if (storage.recoveryOnly) feedback(player, "keep", "<#ffb277>Заберите остаток. Сдача отключена.")
         render(desk)
         refreshTop(desk)
         config.string("boards.$group.desk-hint", "").takeIf { it.isNotBlank() }?.let {
@@ -108,6 +113,24 @@ object NpcContractDepositGui : Listener {
     private fun views(player: Player, group: String) = ContractsManager.currentPlayerViews(
         player.uniqueId, group, policy = ContractRankPolicyResolver.resolve(player),
     )
+    private fun fill(desk: Desk) {
+        if (desk.storage.pending || desk.returnRequested || desk.result?.review == true || !desk.session.isOpen) return
+        if (desk.storage.recoveryOnly) return feedback(desk.player, "keep", "<#ffb277>Заберите остаток. Сдача отключена.")
+        if (!desk.player.itemOnCursor.type.isAir) return feedback(desk.player, "cursor-not-empty",
+            "<#ff9f0f>Сначала положите предмет с курсора в инвентарь.")
+        if (desk.storage.fill(views(desk.player, desk.group)) == 0) {
+            feedback(desk.player, "none-to-add", "<#ffb277>Больше нечего положить.")
+        } else render(desk)
+    }
+
+    private fun takeBack(desk: Desk) {
+        if (desk.storage.pending || !desk.session.isOpen) return
+        returnItems(desk)
+        if (!desk.storage.recoveryOnly) feedback(desk.player, "returned", "<#85dfc4>Товары возвращены.")
+        desk.returnRequested = false
+        render(desk)
+    }
+
     private fun turnPage(desk: Desk, step: Int) {
         if (desk.storage.pending) return
         desk.page += step
@@ -189,13 +212,15 @@ object NpcContractDepositGui : Listener {
                 "target" to Component.text(view.contract.targetQuantity),
                 "personal-accepted" to Component.text(view.playerAcceptedQuantity),
                 "state" to if (ready)
-                    text("accepting", "<#2bba43>Положите товар в ячейки справа и нажмите «Продать».")
+                    text("accepting", "<#2bba43>Положите товар справа и закройте окно.")
                     else text("order-unavailable", "<#ff9f0f>Сейчас недоступен: <reason>", "reason" to
                         TextUtils.mm(config.string("defaults.availability.${availability.messageKey}", availability.fallback))),
             ), repeats = mapOf("weekly-leaders" to (topLines + topWarning).map { mapOf("line" to it) })))
                 .withType(if (ready) material else Material.BARRIER))
         }
         inventory.setItem(layout.slot("sell").index, sellButton(desk, orders, pages))
+        inventory.setItem(layout.slot("fill").index, ContractsMenus.item(desk.menu, "fill"))
+        inventory.setItem(layout.slot("take-back").index, ContractsMenus.item(desk.menu, "take-back"))
         inventory.setItem(layout.slot("previous").index, ContractsMenus.item(desk.menu, "previous"))
         inventory.setItem(layout.slot("next").index, ContractsMenus.item(desk.menu, "next"))
         desk.session.refresh()
@@ -203,28 +228,37 @@ object NpcContractDepositGui : Listener {
 
     private fun sellButton(desk: Desk, orders: List<ResourceContractPlayerView>, pages: Int): ItemStack {
         val snapshot = desk.storage.snapshot()
-        if (!desk.storage.pending && desk.result?.remaining != snapshot) desk.result = null
+        if (!desk.storage.pending && desk.result?.review != true && desk.result?.remaining != snapshot) desk.result = null
         val result = desk.result
         val offered = snapshot.filterNotNull().groupBy(PaperContractItems::keyOf)
         val originAllowed = ContractOriginGate.canSubmit(desk.player, desk.group)
+        val fishCount = offered.filterKeys { it in PaperContractItems.rawFishKeys }.values.sumOf { stacks -> stacks.sumOf { it.amount } }
+        val quoted = mutableSetOf<String>()
         val states = offered.mapValues { (key, stacks) ->
-            val amount = stacks.sumOf { it.amount }
             val candidates = matchingOrders(key, orders)
             candidates.map { view ->
+                val amount = if (view.contract.itemKey == PaperContractItems.ANY_RAW_FISH) fishCount else stacks.sumOf { it.amount }
                 val availability = ContractBookAvailability.resolve(view, amount, originAllowed)
                 if (!desk.storage.pending && availability == ContractBookAvailability.READY &&
                     ContractsManager.quote(desk.player, view.contract.id, minOf(amount, view.maxSubmissionQuantity)) == null)
-                    ContractBookAvailability.UNAVAILABLE else availability
+                    ContractBookAvailability.UNAVAILABLE else availability.also {
+                        if (it == ContractBookAvailability.READY) quoted.add(view.contract.id)
+                    }
             }.let { reasons ->
                 if (ContractBookAvailability.READY in reasons) ContractBookAvailability.READY
                 else reasons.firstOrNull() ?: ContractBookAvailability.CLOSED
             }
         }
+        val planned = if (result != null || desk.storage.pending || desk.storage.recoveryOnly || quoted.isEmpty()) emptyList()
+            else ContractOfferPlanner.plan(snapshot, orders.filter { it.contract.id in quoted })
+        val quantity = planned.sumOf { it.quantity }
+        val excess = snapshot.sumOf { it?.amount ?: 0 } - quantity
         val groups = mutableListOf<List<Component>>()
         if (pages > 1) groups += listOf(text("button.page", "<#b8b8b8>Страница <current> / <pages>",
             "current" to Component.text(desk.page + 1), "pages" to Component.text(pages)))
         val name = when {
             desk.storage.pending -> text("processing", "<#ff9f0f>Принимаем товары…")
+            desk.storage.recoveryOnly -> text("keep", "<#ffb277>Заберите остаток. Сдача отключена.")
             result?.review == true -> text("button.review", "<#c42323>Сдача на проверке")
             result != null && result.quantity > 0 -> text(
                 if (offered.isEmpty()) "button.sold" else "button.partial",
@@ -235,9 +269,15 @@ object NpcContractDepositGui : Listener {
             result?.rejection != null -> text("button.rejected", "<#ff9f0f>Не удалось сдать")
             offered.isEmpty() -> text("button.empty", "<#2bba43>Положите товары справа")
             states.values.all { it == ContractBookAvailability.PLAYER_CAP } -> text("button.cap", "<#ff9f0f>Лимит исчерпан")
-            states.values.none { it == ContractBookAvailability.READY } -> text("button.blocked", "<#ff9f0f>Товары не принимаются")
-            states.values.any { it != ContractBookAvailability.READY } -> text("button.mixed", "<#2bba43>Продать доступные товары")
-            else -> text("button.sell", "<#2bba43>Продать")
+            quantity == 0 -> text("button.blocked", "<#ff9f0f>Товары не принимаются")
+            else -> text("button.estimate", "<#f4d87a>К сдаче <quantity> шт. · ≈<price><white>💰</white>",
+                "quantity" to Component.text(quantity), "price" to Component.text(formatContractMoney(planned.sumOf { it.payoutMinor })))
+        }
+        if (desk.preview != snapshot) {
+            desk.preview = snapshot
+            if (offered.isNotEmpty() && result == null && !desk.storage.pending && !desk.storage.recoveryOnly) {
+                desk.player.sendActionBar(name)
+            }
         }
         if (desk.storage.pending) {
             groups += listOf(text("processing", "<#ff9f0f>Принимаем товары…"))
@@ -264,9 +304,12 @@ object NpcContractDepositGui : Listener {
             }
             if (result == null && offered.isEmpty()) groups += listOf(if (orders.isEmpty())
                 text("empty", "<#ff9f0f>Сейчас открытых заказов нет.")
-                else text("instruction", "<#e6fff3>Слева — заказы. Справа — товары для сдачи."))
-            if (result?.review != true && ContractBookAvailability.READY in states.values)
-                groups += listOf(text("button.action", "<#8c8c8c>[<#2bba43>▶<#8c8c8c>] <#2bba43>ЛКМ <#b8b8b8>— сдать доступные товары"))
+                else text("instruction", "<#e6fff3>Положите товары справа. Закройте окно для сдачи."))
+            if (quantity > 0) groups += buildList<Component> {
+                if (excess > 0) add(text("button.excess", "<#ffb277>Вернём <quantity> шт.", "quantity" to Component.text(excess)))
+                add(text("button.auto", "<#85dfc4>Закройте окно, чтобы сдать товары."))
+                add(text("button.action", "<#92bed8><click> <#e8dfd2>Сдать сейчас", "click" to contractLeftClick))
+            }
         }
         return ContractsMenus.item(desk.menu, "sell", PaperMenuItemRenderContext(
             values = mapOf("name" to name, "status" to name,
@@ -286,21 +329,9 @@ object NpcContractDepositGui : Listener {
     private fun itemLine(key: String, fallback: String, item: Component, amount: Int) = text("button.$key", fallback,
         "item" to item, "quantity" to Component.text(amount))
 
-    private fun nextQuote(offered: String?, amount: Int, orders: List<ResourceContractPlayerView>,
-        quote: (String, Int) -> ContractSubmissionQuote?): ContractSubmissionQuote? =
-        matchingOrders(offered, orders).mapNotNull { view ->
-            // A shared network budget may fund a smaller batch than the order's
-            // own budget. Never sweep unoffered items to fill that batch.
-            quote(view.contract.id, minOf(amount, view.maxSubmissionQuantity))
-                ?.let { view to it }
-        }.sortedWith { a, b ->
-            val price = (b.second.payoutMinor * a.second.quantity).compareTo(a.second.payoutMinor * b.second.quantity)
-            if (price != 0) price else (a.first.contract.itemKey == PaperContractItems.ANY_RAW_FISH)
-                .compareTo(b.first.contract.itemKey == PaperContractItems.ANY_RAW_FISH)
-        }.firstOrNull()?.second
-
-    private fun sell(desk: Desk) {
-        if (desk.storage.pending || !desk.session.isOpen || desk.result?.review == true) return
+    private fun sell(desk: Desk, closing: Boolean = false) {
+        if (desk.storage.pending || (!closing && !desk.session.isOpen) || desk.result?.review == true ||
+            desk.storage.recoveryOnly || desk.returnRequested || !desk.storage.currentSession()) return
         if (desk.storage.snapshot().all { it == null }) { render(desk); return }
         if (!ContractOriginGate.canSubmit(desk.player, desk.group)) {
             feedback(desk.player, "unavailable", "<#ff9f0f>Снова обратитесь к NPC, чтобы сдать товары.")
@@ -333,12 +364,22 @@ object NpcContractDepositGui : Listener {
             if (!desk.storage.currentSession()) return finish(accepted, payout)
             val orders = views(desk.player, desk.group)
             val offeredItems = desk.storage.snapshot().filterNotNull().groupBy(PaperContractItems::keyOf)
-            val quote = offeredItems.entries.firstNotNullOfOrNull { (key, stacks) ->
-                nextQuote(key, stacks.sumOf { it.amount }, orders)
-                    { id, quantity -> ContractsManager.quote(desk.player, id, quantity) }
+            val stock = offeredItems.entries.mapNotNull { (key, stacks) ->
+                key?.let { it to stacks.sumOf { stack -> stack.amount } }
+            }.toMap()
+            // Never submit an estimate. Ask the same coordinator again for every batch.
+            val quotes = mutableMapOf<String, ContractSubmissionQuote>()
+            val next = ContractOfferPlanner.choose(stock, orders) { view, amount ->
+                val batch = ContractOfferPlanner.nextBatch(view, amount)
+                if (!batch.canSubmit) return@choose null
+                ContractsManager.quote(desk.player, view.contract.id, batch.selected)?.let { quote ->
+                    quotes[view.contract.id] = quote
+                    ContractPlannedOffer(view, quote.quantity, quote.payoutMinor)
+                }
             }
-            if (quote == null) { finish(accepted, payout); return }
-            val view = orders.first { it.contract.id == quote.contractId }
+            if (next == null) { finish(accepted, payout); return }
+            val view = next.view
+            val quote = quotes.getValue(view.contract.id)
             val prepared = try {
                 desk.storage.prepare(view.contract.itemKey, quote.quantity)
             } catch (failure: Exception) {
@@ -362,13 +403,40 @@ object NpcContractDepositGui : Listener {
                             acceptedItems[label] = acceptedItems.getOrDefault(label, 0) + removed
                         }
                     }
-                    if (desk.storage.currentSession()) desk.session.refresh()
+                    if (desk.storage.currentSession() && desk.session.isOpen) desk.session.refresh()
                     submitNext(accepted + outcome.receipt.quantity, payout + outcome.receipt.payoutMinor)
                 } else finish(accepted, payout, rejection = ContractPlayerMessages.render(outcome, config, desk.group))
             }
         }
         submitNext(0L, 0L)
     }
+    // Handle tray moves synchronously, just like Shift. Core defers navigation actions by a tick,
+    // so using a navigation callback here could silently drop a click immediately followed by Escape.
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    fun transferButton(event: InventoryClickEvent) {
+        val desk = sessions[event.whoClicked.uniqueId] ?: return
+        if (!desk.session.isOpen || event.view.topInventory !== desk.session.inventory ||
+            event.rawSlot !in 0 until desk.session.inventory.size ||
+            event.click != ClickType.LEFT && event.click != ClickType.RIGHT) return
+        val layout = ContractsMenus.current().catalog.require(desk.menu)
+        when (event.rawSlot) {
+            layout.slot("fill").index -> {
+                event.isCancelled = true
+                fill(desk)
+            }
+            layout.slot("take-back").index -> {
+                event.isCancelled = true
+                if (!desk.storage.pending) {
+                    desk.returnRequested = true
+                    takeBack(desk)
+                }
+            }
+            layout.slot("weekly-top").index -> {
+                if (desk.storage.pending) event.isCancelled = true else desk.returnRequested = true
+            }
+        }
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = false)
     fun afterTransfer(event: InventoryClickEvent) {
         val desk = sessions[event.whoClicked.uniqueId] ?: return
@@ -385,8 +453,28 @@ object NpcContractDepositGui : Listener {
     fun close(event: InventoryCloseEvent) {
         val desk = sessions[event.player.uniqueId] ?: return
         if (event.inventory !== desk.session.inventory) return
-        sessions.remove(event.player.uniqueId, desk)
-        returnItems(desk)
+        val id = event.player.uniqueId
+        sessions.remove(id, desk)
+        if (desk.storage.pending) return // The single in-flight submission owns cleanup.
+        val scope = tasks
+        val staged = desk.storage.snapshot()
+        if (scope == null || event.reason != InventoryCloseEvent.Reason.PLAYER || desk.returnRequested ||
+            desk.storage.recoveryOnly || desk.result?.review == true || desk.result?.remaining == staged ||
+            staged.none { it != null }) {
+            returnItems(desk)
+            return
+        }
+        // Wait for vanilla to return the cursor. Block reopening while this exact tray is being settled.
+        processing += id
+        scope.runLater(1) {
+            processing -= id
+            if (!desk.storage.currentSession()) return@runLater
+            if (desk.storage.snapshot() == staged) {
+                desk.result = null
+                sell(desk, closing = true)
+            }
+            if (!desk.storage.pending && desk.result == null) returnItems(desk)
+        }
     }
     private fun returnItems(desk: Desk) {
         desk.storage.returnItems()

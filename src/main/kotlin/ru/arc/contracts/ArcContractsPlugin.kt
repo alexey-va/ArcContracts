@@ -93,6 +93,9 @@ open class ArcContractsPlugin : JavaPlugin() {
         preparing = true
         ContractsRuntime.suspendAdmission()
         ContractsManager.suspendAdmission()
+        ContractBuyerJourney.shutdown()
+        ContractBuyerRoutes.shutdown()
+        ContractSpawnBoard.shutdown()
         deskBubbles.pause()
         NpcContractsGui.shutdown()
         val token = runtime.tasks.token()
@@ -135,6 +138,11 @@ open class ArcContractsPlugin : JavaPlugin() {
                         ContractsRuntime.readyAdmission()
                         ContractsManager.publishMetrics()
                         deskBubbles.start(runtime.tasks)
+                        if (ContractsManager.isLeader()) {
+                            ContractBuyerRoutes.enable(this)
+                            ContractSpawnBoard.enable(this)
+                        }
+                        ContractBuyerJourney.enable(this)
                         preparing = false
                         runtime.ready("redis" to (redisClient != null), "contracts_available" to ContractsManager.isAvailable())
                     } catch (publishFailure: Throwable) { failPreparation(publishFailure) }
@@ -147,6 +155,9 @@ open class ArcContractsPlugin : JavaPlugin() {
 
     private fun failPreparation(failure: Throwable) {
         preparing = false
+        ContractBuyerJourney.shutdown()
+        ContractBuyerRoutes.shutdown()
+        ContractSpawnBoard.shutdown()
         deskBubbles.pause()
         ContractsRuntime.suspendAdmission()
         ContractsManager.suspendAdmission()
@@ -200,6 +211,11 @@ open class ArcContractsPlugin : JavaPlugin() {
         serviceRegistered = false
         serviceProvider = null
         attempt { NpcContractsGui.shutdown() }
+        attempt { ContractBuyerJourney.shutdown() }
+        attempt { ContractBuyerRoutes.shutdown() }
+        val board = try { ContractSpawnBoard.shutdown() } catch (problem: Throwable) {
+            CompletableFuture.failedFuture<Void>(problem)
+        }
         val displays = try { deskBubbles.closeAsync() } catch (problem: Throwable) {
             CompletableFuture.failedFuture<Void>(problem)
         }
@@ -221,8 +237,8 @@ open class ArcContractsPlugin : JavaPlugin() {
         attempt { ru.arc.logging.ArcLogging.close() }
         val native = failure?.let { CompletableFuture.failedFuture<Unit>(it) }
             ?: CompletableFuture.completedFuture(Unit)
-        closeCompletion = CompletableFuture.allOf(storage, native, displays).thenApply { Unit }
-        return linkedMapOf("storage" to storage, "runtime" to native, "displays" to displays)
+        closeCompletion = CompletableFuture.allOf(storage, native, displays, board).thenApply { Unit }
+        return linkedMapOf("storage" to storage, "runtime" to native, "displays" to displays, "board" to board)
     }
 
 }

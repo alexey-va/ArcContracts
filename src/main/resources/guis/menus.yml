@@ -42,6 +42,8 @@ menus:
       elements:
         previous: { slot: 45, template: contract-desk-previous }
         sell: { slot: 4, template: contract-desk-sell }
+        fill: {slot: 22, template: contract-desk-fill}
+        take-back: {slot: 31, template: contract-desk-take-back}
         next: { slot: 48, template: contract-desk-next }
         weekly-top: { slot: 49, template: contract-desk-weekly-top }
       regions:
@@ -105,14 +107,25 @@ menus:
       lore:
         - '<italic:false><#e6fff3>Положите товары в ячейки справа.'
         - '<italic:false><#e6fff3>Shift + ЛКМ — положить стопку.'
-        - '<italic:false><#e6fff3>Нажмите «Продать» для сдачи.'
+        - '<italic:false><#e6fff3>Закройте окно для сдачи.'
         - '<italic:false>'
         - '<italic:false><status>'
         - '<italic:false><#b8b8b8><page>'
         - '<italic:false><#b8b8b8>Остаток вернётся при закрытии.'
         - '<italic:false><#b8b8b8>Без поставок цена постепенно растёт.'
+    contract-desk-fill:
+      material: HOPPER
+      name: '<italic:false><#85dfc4><bold>Положить всё подходящее'
+      lore:
+        - '<italic:false><#e8dfd2>Переложить товары из инвентаря.'
+        - '<italic:false><#b8b8b8>Проверьте их перед закрытием.'
+    contract-desk-take-back:
+      material: CHEST
+      name: '<italic:false><#ffb277><bold>Забрать всё'
+      lore:
+        - '<italic:false><#e8dfd2>Вернуть товары без продажи.'
     contract-desk-sell:
-      material: LIME_DYE
+      material: PAPER
       name: '<italic:false><bold><name>'
       lore:
         - { repeat: details, text: '<italic:false><line>' }

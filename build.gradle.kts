@@ -84,6 +84,7 @@ dependencies {
     implementation("ru.ruscrafting.arc:arc-core-redis:2.7.112")
 
     compileOnly(project(":arc-contracts-api"))
+    compileOnly("ru.ruscrafting.arc:arc-origin-api:0.1.5")
     compileOnly("ru.ruscrafting.arc:arc-core-metrics:2.7.112")
     compileOnly("ru.ruscrafting.arc:arc-core-paper-api:2.7.112")
     compileOnly("io.papermc.paper:paper-api:26.1.2.build.+")
@@ -101,6 +102,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-jdk8:1.10.2")
 
     testImplementation(project(":arc-contracts-api"))
+    testImplementation("ru.ruscrafting.arc:arc-origin-api:0.1.5")
     testImplementation("ru.ruscrafting.arc:arc-core-paper-testing:2.7.112")
     testImplementation("ru.ruscrafting.arc:arc-core-paper-api:2.7.112")
     testRuntimeOnly("ru.ruscrafting.arc:arc-core-metrics:2.7.112")

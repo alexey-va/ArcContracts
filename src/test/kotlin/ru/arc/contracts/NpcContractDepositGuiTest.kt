@@ -20,12 +20,14 @@ import net.kyori.adventure.text.TranslatableComponent
 import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import org.bukkit.GameMode
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.entity.Villager
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
+import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.event.inventory.InventoryType
 import org.bukkit.event.player.PlayerResourcePackStatusEvent.Status
 import org.bukkit.inventory.ItemStack
@@ -41,6 +43,7 @@ import ru.arc.contracts.api.ArcContractsHostConfiguration
 import ru.arc.core.PaperArcRuntime
 import ru.arc.core.Tasks
 import ru.arc.paper.playerstate.NativePaperPlayerDataPersistence
+import ru.arc.paper.playerstate.PaperPlayerDataPersistence
 import ru.arc.paper.player.PaperOfflinePlayerData
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.arc.paper.menu.DialogHeading
@@ -287,7 +290,7 @@ class NpcContractDepositGuiTest {
             player.inventory.setItemInMainHand(ItemStack(Material.APPLE))
             press("previous")
             plain.serialize(screens.last().body.single().text).contains("Страница 3 из 4") shouldBe true
-            plain.serialize(screens.last().body.single().text).substringBefore("Страница").filter(Char::isDigit) shouldBe "2310"
+            plain.serialize(screens.last().body.single().text).substringBefore("Страница").filter(Char::isDigit) shouldBe "2311"
             exportContractDialog("catalog-stocked", screens.last())
             orders = orders.take(6)
             press("previous")
@@ -643,6 +646,232 @@ class NpcContractDepositGuiTest {
     }
 
     @Test
+    fun `specific fish wins even after a cheap species and preview matches escrow by slot`() {
+        val cod = foodOrder(0, "cod", "minecraft:cod")
+        val generic = foodOrder(2, "catch", PaperContractItems.ANY_RAW_FISH)
+        val rare = foodOrder(1, "rare", "minecraft:pufferfish").copy(
+            playerPayoutMinorPerUnit = 400, pricingDefinition = null,
+        )
+        val ordered = listOf(cod, generic, rare)
+        val items = listOf(ItemStack(Material.COD), ItemStack(Material.PUFFERFISH), ItemStack(Material.COD))
+        val preview = ContractOfferPlanner.plan(items, ordered)
+        preview.map { it.view.contract.id to it.quantity } shouldBe listOf("rare" to 1, "catch" to 2)
+        preview.sumOf { it.payoutMinor } shouldBe 600L
+        val player = server.addPlayer()
+        val stock = ContractDeskStorage(player, "food_orders", { true }, PaperPlayerDataPersistence {})
+        val staged = stock.snapshot().toMutableList().apply { items.forEachIndexed { index, item -> this[index] = item } }
+        stock.compareAndSet(stock.snapshot(), staged) shouldBe true
+        mockkObject(ContractOriginGate)
+        try {
+            every { ContractOriginGate.canSubmit(player, "food_orders") } returns true
+            stock.pending = true
+            // A generic order can be selected first when its rate rises. It must not split repeated cod.
+            val prepared = requireNotNull(stock.prepare(PaperContractItems.ANY_RAW_FISH, 2))
+            runBlocking { prepared.removeExact() } shouldBe ContractInventoryMutation.Confirmed
+            stock.snapshot().filterNotNull() shouldBe listOf(items[1])
+        } finally { unmockkObject(ContractOriginGate) }
+    }
+
+    @Test
+    fun `split orders meet the minimum in the last batch without exceeding player or network budgets`() {
+        val iron = foodOrder(1600, "iron", "minecraft:raw_iron", playerCap = 1600)
+            .copy(minSubmissionQuantity = 32, maxSubmissionQuantity = 512)
+        val items = List(8) { ItemStack(Material.RAW_IRON, 64) } + ItemStack(Material.RAW_IRON)
+        val first = ContractOfferPlanner.nextBatch(iron, 513)
+        first.selected shouldBe 481
+        ContractOfferPlanner.nextBatch(iron, 32).selected shouldBe 32
+        ContractOfferPlanner.plan(items, listOf(iron)).single().quantity shouldBe 513
+        val reduced = iron.copy(playerRemainingQuantity = 512)
+        ContractOfferPlanner.plan(items, listOf(reduced)).single().quantity shouldBe 512
+        val limited = iron.copy(weeklyBudgetMinor = 51_200)
+        ContractOfferPlanner.nextBatch(limited, 513).selected shouldBe 512
+        val exhausted = iron.copy(weeklyBudgetMinor = 3199)
+        ContractOfferPlanner.plan(items, listOf(exhausted)) shouldBe emptyList()
+        ContractBookAvailability.resolve(exhausted, 0, true) shouldBe ContractBookAvailability.BUDGET_EXHAUSTED
+        ContractBookAvailability.resolve(iron, 0, true) shouldBe ContractBookAvailability.ITEMS_MISSING
+        ContractOfferPlanner.plan(items, listOf(iron.copy(acceptsPlayer = false))) shouldBe emptyList()
+        val scarce = iron.copy(weeklyBudgetMinor = 4_000)
+        val second = foodOrder(10).copy(weeklyBudgetMinor = 4_000)
+        val mixed = items + ItemStack(Material.BROWN_MUSHROOM, 10)
+        val sorted = ContractOfferPlanner.plan(mixed, listOf(scarce, second))
+        sorted.map { it.view.contract.id to it.quantity } shouldBe listOf("iron" to 40)
+        sorted.sumOf { it.payoutMinor } shouldBe 4_000L
+    }
+
+    @Test
+    fun `fill transfers immediately before Escape and does not scoop other slots after close`() = withSaleDesk {
+        button("fill", wait = false)
+        staged() shouldBe 10
+        held() shouldBe 5
+        close()
+        paid shouldBe listOf(10)
+        held() shouldBe 5
+    }
+
+    private inner class SaleDesk(val player: PlayerMock, var capacity: Int = 10) {
+        val group = "food_orders"
+        val layout = ContractsMenus.current().catalog.require(ContractsMenuSchema.CONTRACT_DESKS.getValue(6))
+        val stock = ContractDeskStorage(player, group, { false })
+        var allowed = true
+        val paid = mutableListOf<Int>()
+
+        fun open() = NpcContractDepositGui.open(player, group)
+        fun staged() = stock.snapshot().filterNotNull().sumOf { it.amount }
+        fun held() = player.inventory.storageContents.filterNotNull().filter { it.type == Material.BROWN_MUSHROOM }.sumOf { it.amount }
+        fun button(name: String, wait: Boolean = true) {
+            server.pluginManager.callEvent(InventoryClickEvent(player.openInventory, InventoryType.SlotType.CONTAINER,
+                layout.slot(name).index, ClickType.LEFT, InventoryAction.PICKUP_ALL))
+            if (wait) server.scheduler.performTicks(2)
+        }
+        fun shiftFromHotbar() {
+            val view = player.openInventory
+            val raw = view.topInventory.size + 27
+            view.convertSlot(raw) shouldBe 0
+            // MockBukkit reads raw offsets directly even though convertSlot uses vanilla ordering.
+            val source = player.inventory.getItem(0)
+            player.inventory.setItem(0, null)
+            view.setItem(raw, source)
+            server.pluginManager.callEvent(InventoryClickEvent(view, InventoryType.SlotType.QUICKBAR,
+                raw, ClickType.SHIFT_LEFT, InventoryAction.MOVE_TO_OTHER_INVENTORY))
+        }
+        fun close(reason: InventoryCloseEvent.Reason = InventoryCloseEvent.Reason.PLAYER) {
+            player.closeInventory(reason)
+            server.scheduler.performTicks(5)
+        }
+    }
+
+    private fun withSaleDesk(mode: GameMode = GameMode.SURVIVAL, check: SaleDesk.() -> Unit) {
+        val player = server.addPlayer()
+        val desk = SaleDesk(player)
+        player.gameMode = mode
+        player.inventory.setItem(0, ItemStack(Material.BROWN_MUSHROOM, 15))
+        player.inventory.setItem(1, ItemStack(Material.STICK, 3))
+        mockkObject(ContractOriginGate, NativePaperPlayerDataPersistence)
+        mockkStatic(ContractsManager::class)
+        try {
+            every { NativePaperPlayerDataPersistence.persist(player) } returns Unit
+            every { ContractOriginGate.canSubmit(player, desk.group) } answers { desk.allowed }
+            every { ContractsManager.currentPlayerViews(player.uniqueId, desk.group, any(), any()) } answers {
+                listOf(foodOrder(desk.capacity.toLong()))
+            }
+            every { ContractsManager.quote(player, any(), any()) } answers {
+                val count = minOf(thirdArg<Int>(), desk.capacity)
+                if (count < 1) null else ContractSubmissionQuote(secondArg(), 1000, player.uniqueId.toString(),
+                    count, count * 100L, 0, 1500)
+            }
+            every { ContractsManager.submit(player, any(), null, any()) } answers {
+                val quote = secondArg<ContractSubmissionQuote>()
+                val prepared = arg<PreparedContractInventory>(3)
+                runBlocking { prepared.removeExact() } shouldBe ContractInventoryMutation.Confirmed
+                desk.paid += quote.quantity
+                desk.capacity -= quote.quantity
+                CompletableFuture.completedFuture(ContractSubmissionOutcome.Committed(
+                    ContractSubmissionReceipt("auto", player.uniqueId.toString(), quote.quantity.toLong(), quote.payoutMinor, 1600)))
+            }
+            server.scheduler.cancelTasks(plugin)
+            NpcContractDepositGui.start(offlinePlayers = PaperOfflinePlayerData(dataRoot))
+            desk.open()
+            desk.check()
+            player.inventory.getItem(1) shouldBe ItemStack(Material.STICK, 3)
+        } finally {
+            NpcContractDepositGui.shutdown()
+            unmockkObject(ContractOriginGate, NativePaperPlayerDataPersistence)
+            unmockkStatic(ContractsManager::class)
+        }
+    }
+
+    @Test
+    fun `shift then immediate Escape sells the fresh quota once and returns excess`() = withSaleDesk {
+        shiftFromHotbar()
+        staged() shouldBe 15
+        held() shouldBe 0
+        paid shouldBe emptyList()
+        capacity = 6 // a competing supply arrived after moving the stack
+        val previous = player.openInventory
+        player.closeInventory(InventoryCloseEvent.Reason.PLAYER)
+        open() // cannot begin a competing desk while vanilla processes the close
+        server.pluginManager.callEvent(InventoryCloseEvent(previous, InventoryCloseEvent.Reason.PLAYER))
+        server.scheduler.performTicks(5)
+        paid shouldBe listOf(6)
+        held() shouldBe 9
+        staged() shouldBe 0
+        open()
+        close()
+        paid shouldBe listOf(6)
+    }
+
+    @Test
+    fun `quick fill stages a capped quantity once in creative and never sells the off hand`() = withSaleDesk(GameMode.CREATIVE) {
+        player.inventory.setItemInOffHand(ItemStack(Material.BROWN_MUSHROOM, 20))
+        button("fill")
+        button("fill")
+        held() shouldBe 5
+        staged() shouldBe 10
+        paid shouldBe emptyList()
+        val receipt = player.openInventory.topInventory.getItem(layout.slot("sell").index)!!
+        receipt.type shouldBe Material.PAPER
+        receipt.plainDisplayName().startsWith("К сдаче 10 шт. · ≈10") shouldBe true
+        close()
+        paid shouldBe listOf(10)
+        staged() shouldBe 0
+        held() shouldBe 5
+        player.inventory.itemInOffHand shouldBe ItemStack(Material.BROWN_MUSHROOM, 20)
+    }
+
+    @Test
+    fun `return button wins even if Escape cancels the queued button task`() = withSaleDesk {
+        for (wait in listOf(false, true)) {
+            button("fill")
+            staged() shouldBe 10
+            button("take-back", wait)
+            if (wait) staged() shouldBe 0
+            close()
+            held() shouldBe 15
+            staged() shouldBe 0
+            paid shouldBe emptyList()
+            open()
+        }
+    }
+
+    @Test
+    fun `forced closure disconnect and expired access only return the tray`() = withSaleDesk {
+        for (reason in InventoryCloseEvent.Reason.entries.filterNot { it == InventoryCloseEvent.Reason.PLAYER }) {
+            shiftFromHotbar()
+            staged() shouldBe 15
+            close(reason)
+            held() shouldBe 15
+            staged() shouldBe 0
+            paid shouldBe emptyList()
+            open()
+        }
+        shiftFromHotbar()
+        allowed = false
+        close()
+        held() shouldBe 15
+        paid shouldBe emptyList()
+    }
+
+    @Test
+    fun `reopening a full tray after cancellation never consents to sell old goods`() = withSaleDesk {
+        shiftFromHotbar()
+        for (slot in 0 until player.inventory.size) if (slot != 1) player.inventory.setItem(slot, ItemStack(Material.STONE, 64))
+        button("take-back")
+        close()
+        staged() shouldBe 15
+        open()
+        button("sell")
+        close()
+        paid shouldBe emptyList()
+        staged() shouldBe 15
+        player.inventory.setItem(0, null)
+        open()
+        staged() shouldBe 0
+        close()
+        held() shouldBe 15
+        paid shouldBe emptyList()
+    }
+
+    @Test
     @Suppress("DEPRECATION") // Verify the existing integer custom-model-data contract used by the resource pack.
     fun `all NPC groups stage input then sell only offered items and keep the same chest open`() {
         val player = server.addPlayer()
@@ -685,10 +914,10 @@ class NpcContractDepositGuiTest {
                 val top = inventoryView.topInventory
                 top.size shouldBe 54
                 PlainTextComponentSerializer.plainText().serialize(inventoryView.title()) shouldBe when (group) {
-                    "food_orders" -> "Матео · продукты для бара"
-                    "forge_orders" -> "Заказы кузницы"
-                    "bank_orders" -> "Закупки палаты сделок"
-                    else -> "Снабжение гильдии"
+                    "food_orders" -> "Матео · Сдача при закрытии"
+                    "forge_orders" -> "Мила · Сдача при закрытии"
+                    "bank_orders" -> "Артур · Сдача при закрытии"
+                    else -> "Григорий · Сдача при закрытии"
                 }
                 val layout = ContractsMenus.current().catalog.require(ContractsMenuSchema.CONTRACT_DESKS.getValue(6))
                 val deposits = layout.region(ContractsMenuSchema.CONTRACT_DEPOSIT).map { it.index }
@@ -893,6 +1122,8 @@ class NpcContractDepositGuiTest {
                 server.scheduler.performTicks(5)
             }
 
+            PlainTextComponentSerializer.plainText().serialize(requireNotNull(player.nextActionBar()))
+                .startsWith("К сдаче") shouldBe true
             inventoryView.setCursor(ItemStack(Material.STICK, 1))
             clickSell()
             submitCalls shouldBe 0
@@ -975,7 +1206,7 @@ class NpcContractDepositGuiTest {
 
             val button = top.getItem(layout.slot("sell").index)!!
             button.assertDeskTooltip()
-            button.plainDisplayName().contains("Продать доступные товары") shouldBe true
+            button.plainDisplayName().startsWith("К сдаче 64 шт. · ≈") shouldBe true
             val lore = button.itemMeta.lore().orEmpty()
             val plain = lore.map(PlainTextComponentSerializer.plainText()::serialize)
             plain.takeWhile { it.isBlank() }.size shouldBe 1
@@ -992,7 +1223,9 @@ class NpcContractDepositGuiTest {
             plain[mushroomIndex].contains("128") shouldBe true
             plain[mushroomIndex + 1].contains("Ваш лимит по заказу исчерпан") shouldBe true
             plain[mushroomIndex + 2].isBlank() shouldBe true
-            plain.last().startsWith("[▶] ЛКМ — сдать доступные товары") shouldBe true
+            plain.takeLast(3).first() shouldBe "Вернём 128 шт."
+            plain.takeLast(2).first() shouldBe "Закройте окно, чтобы сдать товары."
+            plain.last().endsWith("Сдать сейчас") shouldBe true
             plain.none { it.startsWith("Страница ") } shouldBe true
             submitCalls shouldBe 0
         } finally {
@@ -1049,7 +1282,7 @@ class NpcContractDepositGuiTest {
                         top.getItem(slot) shouldBe item
                     }
                 fun button() = requireNotNull(top.getItem(geometry.saleSlot))
-                button().plainDisplayName() shouldBe "Продать доступные товары"
+                button().plainDisplayName().startsWith("К сдаче 5 шт. · ≈") shouldBe true
                 button().plainLore().any { "К сдаче: Урожай с грядок × 5" in it } shouldBe true
                 server.pluginManager.callEvent(InventoryClickEvent(view, InventoryType.SlotType.CONTAINER,
                     geometry.saleSlot, ClickType.LEFT, InventoryAction.PICKUP_ALL))

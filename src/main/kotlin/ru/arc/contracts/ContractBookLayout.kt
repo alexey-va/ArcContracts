@@ -57,6 +57,20 @@ internal class ContractBookLayout(player: Player) {
     fun icon(button: PaperDialogButton, point: Int): PaperDialogButton =
         theme?.iconButtonLabel(button.label, button.width, point)?.let { button.copy(label = it) } ?: button
 
+    // Panel measurement only accepts resolved text. Keep the control legible without the pack.
+    fun rightClick(): Component = if (theme == null) Component.text("ПКМ") else contractRightClickGlyph
+
+    /** Wrap between offers so a count never lands alone at the start of the next row. */
+    fun itemLines(items: List<Component>, separator: Component): List<Component> = buildList<Component> {
+        for (item in items) {
+            val combined = lastOrNull()?.append(separator)?.append(item)
+            // filledBody reserves 10 px for the native widget and two 16 px insets.
+            if (combined != null && (DialogTextLayout.naturalWidth(combined) ?: Int.MAX_VALUE) <= WIDTH - 42) {
+                set(lastIndex, combined)
+            } else add(item)
+        }
+    }
+
     /** A single hit target. The last coin stays aligned even when the unit price has cents. */
     fun order(group: String, name: Component, buyer: Component, end: Component): Component {
         fun plainLabel() = name.append(Component.text(" · ")).append(buyer).append(Component.text(" · ")).append(end)
@@ -87,6 +101,9 @@ internal class ContractBookLayout(player: Player) {
         const val TRACK = 0xF9068
         const val CONFIRM = 0xF9060
         const val BOOK = 0x10A01C
+        const val INVENTORY = 0x10A01E
+        const val ROUTE = 0x10A011
+        const val SPAWN = 0x10A003
 
         fun sourceIcon(group: String): Int = when (group) {
             "bank_orders" -> 0x10A013

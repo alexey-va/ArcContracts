@@ -14,7 +14,7 @@ import org.bukkit.event.player.PlayerSwapHandItemsEvent
 import org.bukkit.plugin.Plugin
 import ru.arc.core.LifecycleTaskScope
 import ru.arc.core.ScheduledTask
-import ru.arc.paper.entity.PaperViewerEntityGlow
+import ru.arc.origin.api.ArcOriginViewerGlow
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
@@ -33,7 +33,7 @@ internal class DeskViewer(val player: Player) {
         (wanted ?: mutableMapOf<Int, LivingEntity>().also { wanted = it })[actor.entityId] = actor
     }
 
-    fun targets(): Map<Int, LivingEntity> = wanted ?: emptyMap()
+    fun targets(): Map<Int, LivingEntity> = ContractBuyerRoutes.highlights(player) ?: wanted ?: emptyMap()
 }
 
 internal fun matchingDesk(offers: List<ContractDeskOffer>, viewer: DeskViewer): Boolean =
@@ -50,7 +50,7 @@ internal class ContractDeskHighlights(
     private val refresh: (Set<UUID>) -> Unit,
 ) : Listener {
     private val selected = mutableMapOf<UUID, Map<Int, LivingEntity>>()
-    private var glow: PaperViewerEntityGlow? = null
+    private var glow: ArcOriginViewerGlow? = null
     private var pending = mutableSetOf<UUID>()
     private var scheduled: ScheduledTask? = null
     var scope: LifecycleTaskScope? = null
@@ -68,9 +68,9 @@ internal class ContractDeskHighlights(
         val id = viewer.uniqueId
         val current = selected[id].orEmpty()
         if (current.isEmpty() && wanted.isEmpty()) return
-        val owner = glow ?: PaperViewerEntityGlow(plugin, "contract-desks").also { glow = it }
-        for ((key, actor) in current) if (wanted[key] !== actor) owner.set(viewer, actor, false)
-        for ((key, actor) in wanted) if (current[key] !== actor) owner.set(viewer, actor, true)
+        val owner = glow ?: plugin.server.servicesManager.load(ArcOriginViewerGlow::class.java)?.also { glow = it } ?: return
+        for ((key, actor) in current) if (wanted[key] !== actor) owner.setEntityGlowingFor(actor, viewer, false, SOURCE)
+        for ((key, actor) in wanted) if (current[key] !== actor) owner.setEntityGlowingFor(actor, viewer, true, SOURCE)
         if (wanted.isEmpty()) selected.remove(id) else selected[id] = wanted
     }
 
@@ -106,7 +106,7 @@ internal class ContractDeskHighlights(
         selected.remove(id) // The shared owner already forgets the disconnected channel.
     }
 
-    private fun mark(player: Player) {
+    fun mark(player: Player) {
         val tasks = scope ?: return
         if (!ContractOriginGate.isInOrigin(player)) return
         pending.add(player.uniqueId)
@@ -129,6 +129,10 @@ internal class ContractDeskHighlights(
     fun closeAsync(): CompletableFuture<Void> {
         val owner = glow.also { glow = null }
         selected.clear()
-        return owner?.closeAsync() ?: CompletableFuture.completedFuture(null)
+        return owner?.clearEntityGlow(SOURCE) ?: CompletableFuture.completedFuture(null)
+    }
+
+    private companion object {
+        const val SOURCE = "contract-desks"
     }
 }

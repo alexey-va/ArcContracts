@@ -23,6 +23,31 @@ internal class ContractDeskStorage(
     private val key = NamespacedKey("arc", "contract_desk_$group")
     var pending = false
     private var dirty = false
+    var recoveryOnly = false
+        private set
+
+    /** A previous disconnect or a full inventory must never turn old custody into a sale. */
+    fun recover() {
+        if (snapshot().all { it == null }) return
+        if (!hasNonEmptyCursor()) returnItems()
+        recoveryOnly = snapshot().any { it != null }
+    }
+
+    fun fill(orders: List<ResourceContractPlayerView>): Int {
+        if (pending || recoveryOnly || !currentSession() || hasNonEmptyCursor() || !ContractOriginGate.canSubmit(player, group)) return 0
+        val before = snapshot()
+        val inventory = player.inventory.storageContents.toList()
+        val offers = ContractOfferPlanner.plan(before + inventory, orders)
+        if (offers.isEmpty()) return 0
+        val transfer = contractQuickFill(before, inventory, offers)
+        if (transfer.moved == 0 || !compareAndSet(before, transfer.tray)) return 0
+        // Same main-thread commit boundary as a native Shift click. Never touch armor or the off hand.
+        transfer.inventory.forEachIndexed { index, item ->
+            if (item !== inventory[index]) player.inventory.setItem(index, item)
+        }
+        persistTransfer()
+        return transfer.moved
+    }
 
     // isOnline() alone also succeeds for the previous Player after a fast reconnect.
     fun currentSession(): Boolean = Bukkit.getPlayer(player.uniqueId) === player
@@ -36,6 +61,11 @@ internal class ContractDeskStorage(
         ?.let(::decodeContractDeskItems) ?: List(ContractDeskLayout.DEPOSIT_CAPACITY) { null }
 
     override fun compareAndSet(expected: List<ItemStack?>, replacement: List<ItemStack?>): Boolean {
+        if (recoveryOnly && replacement.indices.any { i ->
+                val item = replacement[i] ?: return@any false
+                val old = expected[i]
+                old == null || !old.isSimilar(item) || old.amount < item.amount
+            }) return false
         if (pending || !currentSession() || replacement.any { item -> item != null &&
                 expected.none { it?.isSimilar(item) == true } && !accepts(item) }) return false
         return replace(expected, replacement)
@@ -47,6 +77,7 @@ internal class ContractDeskStorage(
         if (replacement.all { it == null }) player.persistentDataContainer.remove(key)
         else player.persistentDataContainer.set(key, PersistentDataType.BYTE_ARRAY, encodeContractDeskItems(replacement))
         dirty = true
+        if (replacement.all { it == null }) recoveryOnly = false
         return true
     }
 
@@ -63,18 +94,25 @@ internal class ContractDeskStorage(
         if (before.all { it == null }) return
         val remaining = before.map { item -> item?.let { player.inventory.addItem(it.clone()).values.firstOrNull() } }
         check(replace(before, remaining))
+        recoveryOnly = remaining.any { it != null }
         persistTransfer()
     }
 
     fun prepare(itemKey: String, quantity: Int): PreparedContractInventory? {
-        if (!currentSession() || !pending || !ContractOriginGate.canSubmit(player, group)) return null
+        if (recoveryOnly || !currentSession() || !pending || !ContractOriginGate.canSubmit(player, group)) return null
         val material = PaperContractItems.material(itemKey) ?: return null
         val before = snapshot()
         val after = before.map { it?.clone() }.toMutableList()
         val payloads = mutableListOf<EscrowedItemPayload>()
         var left = quantity
-        before.forEachIndexed { slot, item ->
-            if (left == 0 || item == null || !PaperContractItems.matches(item, material, itemKey)) return@forEachIndexed
+        // The planner groups repeated species in first-slot order. Use exactly the same order here.
+        val slots = if (itemKey == PaperContractItems.ANY_RAW_FISH)
+            before.indices.groupBy { before[it]?.let(PaperContractItems::keyOf) }.values.flatten()
+        else before.indices
+        for (slot in slots) {
+            if (left == 0) break
+            val item = before[slot] ?: continue
+            if (!PaperContractItems.matches(item, material, itemKey)) continue
             val take = minOf(left, item.amount)
             payloads += PaperContractItemPayloadCodec.captureVerified(itemKey, item.clone().also { it.amount = take })
             after[slot] = (item.amount - take).takeIf { it > 0 }?.let { amount -> item.clone().also { it.amount = amount } }

@@ -7,21 +7,65 @@ import io.mockk.mockkConstructor
 import io.mockk.unmockkConstructor
 import io.mockk.verify
 import io.papermc.paper.event.player.PlayerInventorySlotChangeEvent
+import io.papermc.paper.event.player.PlayerUntrackEntityEvent
 import net.kyori.adventure.text.Component
 import org.bukkit.Material
+import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
 import org.bukkit.event.player.PlayerItemHeldEvent
 import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.Plugin
+import org.bukkit.plugin.ServicePriority
 import org.junit.jupiter.api.Test
 import ru.arc.core.LifecycleTaskScope
 import ru.arc.core.ScheduledTask
+import ru.arc.origin.api.ArcOriginViewerGlow
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.logging.Logger
 
 class ContractDeskHighlightsTest {
+    @Test
+    fun `desk uses the shared figure owner privately and releases exactly its own source`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("DeskGlowTest")
+            val player = paper.addPlayer("Buyer")
+            val other = paper.addPlayer("Other")
+            val actor = mockk<LivingEntity>()
+            val respawn = mockk<LivingEntity>()
+            every { actor.entityId } returns 83
+            every { respawn.entityId } returns 92
+            val provider = mockk<ArcOriginViewerGlow>(relaxUnitFun = true)
+            val drained = CompletableFuture<Void>()
+            every { provider.clearEntityGlow("contract-desks") } returns drained
+            plugin.server.servicesManager.register(ArcOriginViewerGlow::class.java, provider, plugin, ServicePriority.Normal)
+            val highlights = ContractDeskHighlights(plugin) {}
+            val watching = DeskViewer(player).also { it.mark(actor) }
+            val viewers = mapOf(player.uniqueId to watching, other.uniqueId to DeskViewer(other))
+            repeat(2) { highlights.reconcile(viewers) }
+            highlights.count shouldBe 1
+            verify(exactly = 1) { provider.setEntityGlowingFor(actor, player, true, "contract-desks") }
+            verify(exactly = 0) { provider.setEntityGlowingFor(any(), other, any(), any()) }
+            highlights.apply(player, mapOf(respawn.entityId to respawn))
+            verify(exactly = 1) { provider.setEntityGlowingFor(actor, player, false, "contract-desks") }
+            verify(exactly = 1) { provider.setEntityGlowingFor(respawn, player, true, "contract-desks") }
+            val untracked = mockk<PlayerUntrackEntityEvent>()
+            every { untracked.player } returns player
+            every { untracked.entity } returns respawn
+            highlights.onUntrack(untracked)
+            highlights.count shouldBe 0
+            verify(exactly = 1) { provider.setEntityGlowingFor(respawn, player, false, "contract-desks") }
+            highlights.apply(player, mapOf(actor.entityId to actor))
+            val close = highlights.closeAsync()
+            highlights.count shouldBe 0
+            close.isDone shouldBe false
+            drained.complete(null)
+            close.join()
+            verify(exactly = 1) { provider.clearEntityGlow("contract-desks") }
+        }
+    }
+
     @Test
     fun `a failed restoration cannot abort a pause or lose the real owner's pending cleanup`() {
         val plugin = mockk<Plugin>()

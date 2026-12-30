@@ -30,6 +30,7 @@ class ContractNpcAccessListener : Listener {
         val npcId = event.npc.id
         val group = ContractOriginGate.groupForNpc(npcId) ?: return
         if (!ContractOriginGate.canSubmit(player, group)) return
+        if (ContractBuyerRoutes.isActive(player, group)) ContractBuyerRoutes.stop(player)
 
         // ArcOrigin shows a choice on this click. Its contracts button uses the same grant.
         val sharedDesk = (npcId == 390 && group == "guild_orders") || (npcId == 439 && group == "food_orders")

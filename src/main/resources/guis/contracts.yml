@@ -1,6 +1,22 @@
 # Generic NPC contract GUI. NPC identity and copy are selected by contract group.
 defaults:
   dialog:
+    inventory:
+      title: "<#f4d87a><bold>Что я могу продать?"
+      button: "<#ffffff>Что я могу продать? ›"
+      tooltip: "<#e8dfd2>Найти покупателей для вещей в инвентаре."
+      book: "<#f4d87a>Книга заказов ›"
+      book-tooltip: "<#e8dfd2>Посмотреть все заказы, цены и лимиты."
+      estimate: "<#e8dfd2>Суммы примерные. Продажа на спавне."
+      empty: "<#e8dfd2>В инвентаре нет товаров для открытых заказов."
+      failed: "<#ff6b61>Заказы недоступны. Попробуйте ещё раз."
+      changed: "<#ffb277>Условия изменились. Проверьте заказы."
+      route: "<#92bed8>Показать путь"
+      spawn: "<#92bed8>На спавн"
+      stop: "<#ffffff>Скрыть путь"
+      route-tooltip: "<#e8dfd2>Показать дорогу до покупателя на спавне."
+      spawn-tooltip: "<#e8dfd2>Перейти на спавн и найти покупателя."
+      stop-tooltip: "<#e8dfd2>Убрать подсказки маршрута."
     hand:
       title: "<#f4d87a><bold>Заказы по предмету"
       button: "<#ffffff>По предмету в руке ›"
@@ -126,7 +142,7 @@ boards:
       source:
         tooltip: "<#e8dfd2>Заказы всех источников · открыто: <orders>."
   bank_orders:
-    desk-title: "<#20252b>Закупки палаты сделок"
+    desk-title: "<#20252b>Артур · Сдача при закрытии"
     name: "Палата сделок"
     speaker: "Артур"
     availability:
@@ -141,11 +157,11 @@ boards:
       detail:
         purpose: "<#e8dfd2>Металл и принадлежности для конторы."
   guild_orders:
-    desk-title: "<#20252b>Снабжение гильдии"
+    desk-title: "<#20252b>Григорий · Сдача при закрытии"
     name: "Гильдия"
     speaker: "Григорий"
     availability:
-      origin-required: "<yellow>Сдача: Григорий на спавне"
+      origin-required: "<yellow>Сдача: Григорий в гильдии на спавне"
     detail:
       purpose: "<gray>Провизия и материалы для мастерских."
     dialog:
@@ -156,7 +172,7 @@ boards:
       detail:
         purpose: "<#e8dfd2>Провизия и материалы для мастерских."
   forge_orders:
-    desk-title: "<#20252b>Заказы кузницы"
+    desk-title: "<#20252b>Мила · Сдача при закрытии"
     name: "Кузница"
     availability:
       origin-required: "<yellow>Сдача: Мила в кузнице на спавне"
@@ -179,7 +195,7 @@ boards:
       detail:
         purpose: "<#e8dfd2>Топливо и металл для кузницы."
   food_orders:
-    desk-title: "<#20252b>Матео · продукты для бара"
+    desk-title: "<#20252b>Матео · Сдача при закрытии"
     desk-hint: "<#e8dfd2>У Матео можно и <#ffb277>выйти на смену"
     name: "Продукты для бара"
     speaker: "Матео"
@@ -189,7 +205,7 @@ boards:
       catalog:
         title: "<#f4d87a><bold>Продукты для бара"
       detail:
-        purpose: "<#e8dfd2>В меню Матео выберите <#ffb277>«Сдать продукты»<#e8dfd2>."
+        purpose: "<#e8dfd2><use> по Матео → <#ffb277>«Сдать продукты»<#e8dfd2>."
 
 list:
   info:
@@ -217,13 +233,13 @@ desk:
   processing: '<#ff9f0f>Принимаем товары…'
   cursor-not-empty: '<#ff9f0f>Сначала положите предмет с курсора в инвентарь.'
   save-failed: '<#ff9f0f>Не удалось сохранить инвентарь. Попробуйте ещё раз.'
-  instruction: '<#e6fff3>Слева — заказы. Справа — товары для сдачи.'
+  instruction: '<#e6fff3>Положите товары справа. Закройте окно для сдачи.'
   fish: '<#e6fff3>Треска, лосось, тропическая рыба, иглобрюх.'
   custom-harvest: '<#e6fff3>Плоды с грядок любого качества. Семена не подходят.'
   custom-catch: '<#e6fff3>Особый улов любого размера, от сардины до тунца.'
   unknown-item: '<#e6fff3>Другие предметы'
   plain-item: '<#e6fff3>Принимается обычный предмет без переименования.'
-  accepting: '<#2bba43>Положите товар в ячейки справа и нажмите «Продать».'
+  accepting: '<#2bba43>Положите товар справа и закройте окно.'
   player-cap: '<#ff9f0f>Ваш лимит по этому заказу исчерпан.'
   complete: '<#ff9f0f>Заказ уже выполнен.'
   transfer-rejected: '<#ff9f0f>Нет места или этот товар не входит в список заказов.'
@@ -233,10 +249,15 @@ desk:
   unavailable: '<#ff9f0f>Снова обратитесь к NPC, чтобы сдать товары.'
   return-full: '<#ff9f0f>Инвентарь полон. Остаток сохранён у этого NPC — заберите его при следующем открытии.'
   success: '<#2bba43>Принято <quantity> шт. +<price><white>💰</white>'
+  none-to-add: '<#ffb277>Больше нечего положить.'
+  returned: '<#85dfc4>Товары возвращены.'
+  keep: '<#ffb277>Заберите остаток. Сдача отключена.'
+  unavailable-sale: '<#ffb277>Товары не сданы. Проверьте заказ у покупателя.'
   button:
     empty: '<#2bba43>Положите товары справа'
-    sell: '<#2bba43>Продать'
-    mixed: '<#2bba43>Продать доступные товары'
+    estimate: '<#f4d87a>К сдаче <quantity> шт. · ≈<price><white>💰</white>'
+    auto: '<#85dfc4>Закройте окно, чтобы сдать товары.'
+    excess: '<#ffb277>Вернём <quantity> шт.'
     cap: '<#ff9f0f>Лимит исчерпан'
     blocked: '<#ff9f0f>Товары не принимаются'
     unavailable: '<#ff9f0f>Приём сейчас недоступен. Попробуйте позже.'
@@ -249,7 +270,7 @@ desk:
     remaining: '<#8c8c8c>• <#b8b8b8>Осталось: <#e6fff3><item> <#92bed8>× <quantity>'
     state: '  <state>'
     page: '<#b8b8b8>Страница <current> / <pages>'
-    action: '<#8c8c8c>[<#2bba43>▶<#8c8c8c>] <#2bba43>ЛКМ <#b8b8b8>— сдать доступные товары'
+    action: '<#92bed8><click> <#e8dfd2>Сдать сейчас'
 
 weekly-top:
   title: '<#f4d87a><bold>Топ поставщиков недели'

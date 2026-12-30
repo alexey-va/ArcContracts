@@ -107,6 +107,11 @@ object NpcContractsGui {
         showList(player, "all", 0, byHand = true)
     }
 
+    fun openInventoryOffers(player: Player) {
+        ContractsMenus.beginDialogFlow(player)
+        showInventoryOffers(player)
+    }
+
     fun openDetail(player: Player, group: String, contractId: String, requestedQuantity: Int? = null) {
         if (!groupPattern.matches(group) || !groupPattern.matches(contractId)) {
             player.sendActionBar(message("all", "messages.invalid-group", "<red>Эта книга заказов настроена неверно."))
@@ -159,6 +164,139 @@ object NpcContractsGui {
         width = width,
     ) { showList(it.player, "all", 0, byHand = true) }
 
+    private fun inventoryButton(layout: ContractBookLayout) = layout.icon(PaperDialogButton(
+        action("inventory"), dialogText("all", "inventory.button", "<#ffffff>Что я могу продать? ›"),
+        tooltip(dialogText("all", "inventory.tooltip", "<#e8dfd2>Найти покупателей для вещей в инвентаре.")),
+        width = ACTION_WIDTH,
+    ) { showInventoryOffers(it.player) }, ContractBookLayout.INVENTORY)
+
+    private fun plannedOffers(player: Player, orders: List<ResourceContractPlayerView>, now: Long): List<ContractPlannedOffer> {
+        val buyers = ContractOriginGate.routes().values
+        return ContractOfferPlanner.plan(player.inventory.storageContents.toList(), orders.filter { it.contract.group in buyers }, now)
+    }
+
+    // Survival is a read-only replica. Only the leader needs to have a local payment provider.
+    private fun inventoryOffers(player: Player): Map<String, List<ContractPlannedOffer>>? {
+        if (!ContractsManager.isAvailable() || !ContractsManager.enabled() ||
+            ContractsManager.isLeader() && !ContractsManager.submissionsEnabled()) return null
+        val now = System.currentTimeMillis()
+        val orders = ContractsManager.currentPlayerViews(player.uniqueId, now = now, policy = ContractRankPolicyResolver.resolve(player))
+        return plannedOffers(player, orders, now).groupBy { it.view.contract.group }
+    }
+
+    private fun showInventoryOffers(player: Player, changed: Boolean = false) {
+        val layout = ContractBookLayout(player)
+        val buyers = inventoryOffers(player)
+        val title = dialogText("all", "inventory.title", "<#f4d87a><bold>Что я могу продать?")
+        val lines = mutableListOf<Component>()
+        val buttons = mutableListOf<PaperDialogButton>()
+        if (changed && buyers != null) lines += offersChanged()
+        if (buyers.isNullOrEmpty()) {
+            lines += if (buyers == null) dialogText("all", "inventory.failed",
+                "<#ff6b61>Заказы недоступны. Попробуйте ещё раз.")
+            else dialogText("all", "inventory.empty", "<#e8dfd2>В инвентаре нет товаров для открытых заказов.")
+        } else {
+            buyers.entries.forEachIndexed { index, (group, offers) ->
+                val buyer = buyerName(group)
+                val place = BuyerDesk.entries.firstOrNull { it.group == group }?.place ?: groupName(group)
+                if (lines.isNotEmpty()) lines += Component.empty()
+                lines += Component.empty().append(light(buyer, sourceColor(group)).decorate(TextDecoration.BOLD))
+                    .append(light(" · $place · ")).append(price(offers.sumOf { it.payoutMinor }))
+                lines += layout.itemLines(offers.map {
+                    light(plainName(it.view), WHITE).append(light(" × ${it.quantity}", SUCCESS_COLOR))
+                }, light(" · ", WARM_COLOR))
+                routeButton(player, layout, group, index,
+                    valid = { offers.sameOffers(inventoryOffers(player)?.get(group)) },
+                    refresh = { showInventoryOffers(player, changed = true) },
+                )?.let(buttons::add)
+            }
+            lines += Component.empty()
+            lines += dialogText("all", "inventory.estimate", "<#e8dfd2>Суммы примерные. Продажа на спавне.")
+        }
+        // A route can also start on an order card before the player collects a full batch.
+        val otherRoute = BuyerDesk.entries.firstOrNull {
+            it.group !in buyers.orEmpty() && ContractBuyerRoutes.isActive(player, it.group)
+        }
+        if (otherRoute != null) {
+            routeButton(player, layout, otherRoute.group, buyers.orEmpty().size,
+                valid = { false }, refresh = { showInventoryOffers(player) },
+            )?.let(buttons::add)
+        }
+        buttons += layout.icon(PaperDialogButton(
+            action("book"), dialogText("all", "inventory.book", "<#f4d87a>Книга заказов ›"),
+            tooltip(dialogText("all", "inventory.book-tooltip", "<#e8dfd2>Посмотреть все заказы, цены и лимиты.")),
+            width = ACTION_WIDTH,
+        ) { showList(it.player, "all", 0) }, ContractBookLayout.BOOK)
+        if (buyers.isNullOrEmpty()) buttons += refreshButton(layout, "all") { showInventoryOffers(it) }
+        val screen = PaperDialogScreen(
+            id = "contracts.inventory", title = layout.heading(title), externalTitle = title,
+            body = listOf(layout.panel(*lines.toTypedArray())), buttons = buttons,
+        )
+        showDialog(player, screen) { showInventoryOffers(player) }
+    }
+
+    private fun offersChanged() = dialogText("all", "inventory.changed",
+        "<#ffb277>Условия изменились. Проверьте заказы.")
+
+    private enum class RouteAction(val key: String, val label: String, val tooltip: String, val icon: Int) {
+        START("route", "<#92bed8>Показать путь", "<#e8dfd2>Показать дорогу до покупателя на спавне.", ContractBookLayout.ROUTE),
+        SPAWN("spawn", "<#92bed8>На спавн", "<#e8dfd2>Перейти на спавн и найти покупателя.", ContractBookLayout.SPAWN),
+        STOP("stop", "<#ffffff>Скрыть путь", "<#e8dfd2>Убрать подсказки маршрута.", ContractBookLayout.ROUTE),
+    }
+
+    private fun routeAction(player: Player, group: String): RouteAction? = when {
+        group !in ContractOriginGate.routes().values || BuyerDesk.entries.none { it.group == group } -> null
+        ContractOriginGate.isInOrigin(player) ->
+            if (ContractBuyerRoutes.isActive(player, group)) RouteAction.STOP else RouteAction.START
+        ContractsRuntime.serverName.equals("survival", ignoreCase = true) -> RouteAction.SPAWN
+        else -> null
+    }
+
+    private fun routeButton(
+        player: Player, layout: ContractBookLayout, group: String, index: Int? = null,
+        valid: () -> Boolean, refresh: () -> Unit,
+    ): PaperDialogButton? {
+        val route = routeAction(player, group) ?: return null
+        val label = dialogText(group, "inventory.${route.key}", route.label)
+        val button = PaperDialogButton(
+            action(if (index == null) "route" else "route_$index"),
+            if (index == null) label else label.append(light(" · ${buyerName(group)}", WHITE)),
+            tooltip(
+                availabilityComponent(group, ContractBookAvailability.ORIGIN_REQUIRED),
+                if (group == "food_orders" && route != RouteAction.STOP) mateoHint(layout) else null,
+                dialogText(group, "inventory.${route.key}-tooltip", route.tooltip),
+            ),
+            width = ACTION_WIDTH,
+        ) {
+            if (routeAction(player, group) != route || route != RouteAction.STOP && !valid()) {
+                refresh()
+            } else {
+                ContractsMenus.closeDialog(player)
+                if (route == RouteAction.STOP) ContractBuyerRoutes.stop(player)
+                else ContractBuyerJourney.start(player, group)
+            }
+        }
+        return layout.icon(button, route.icon)
+    }
+
+    private fun mateoHint(layout: ContractBookLayout) = dialogText("food_orders", "detail.purpose",
+        "<#e8dfd2><use> по Матео → <#ffb277>«Сдать продукты»<#e8dfd2>.", "use" to layout.rightClick())
+
+    // pricingAt changes on every read. Only compare the order identity and the terms the player saw.
+    private fun List<ContractPlannedOffer>.sameOffers(current: List<ContractPlannedOffer>?): Boolean =
+        current != null && size == current.size && indices.all { index ->
+            val old = this[index]
+            val fresh = current[index]
+            old.view.contract.sameOrder(fresh.view.contract) && old.quantity == fresh.quantity && old.payoutMinor == fresh.payoutMinor
+        }
+
+    private fun refreshButton(layout: ContractBookLayout, group: String, refresh: (Player) -> Unit) =
+        layout.icon(PaperDialogButton(
+            action("refresh"), dialogText(group, "buttons.refresh", "<#f4d87a>Обновить заказы"),
+            tooltip(dialogText(group, "catalog.refresh-tooltip", "<#e8dfd2>Проверить, появились ли новые заказы.")),
+            width = ACTION_WIDTH,
+        ) { refresh(it.player) }, ContractBookLayout.REFRESH)
+
     private fun showList(player: Player, group: String, requestedPage: Int, byHand: Boolean = false) {
         if (group != "all" && ContractOriginGate.canSubmit(player, group)) {
             NpcContractDepositGui.open(player, group)
@@ -172,6 +310,7 @@ object NpcContractsGui {
         val pageEntries = entries.drop(page * PAGE_SIZE).take(PAGE_SIZE)
         val layout = ContractBookLayout(player)
         val buttons = mutableListOf<PaperDialogButton>()
+        if (!byHand && group == "all") buttons += inventoryButton(layout)
         pageEntries.forEachIndexed { index, entry ->
             buttons += PaperDialogButton(
                 action("order_$index"),
@@ -185,11 +324,7 @@ object NpcContractsGui {
                 } else showDetail(player, group, entry.view.contract.id, null)
             }
         }
-        if (pageEntries.isEmpty()) buttons += layout.icon(PaperDialogButton(
-            action("refresh"), dialogText(group, "buttons.refresh", "<#f4d87a>Обновить заказы"),
-            tooltip(dialogText(group, "catalog.refresh-tooltip", "<#e8dfd2>Проверить, появились ли новые заказы.")),
-            width = ACTION_WIDTH,
-        ) { showList(player, group, page, byHand) }, ContractBookLayout.REFRESH)
+        if (pageEntries.isEmpty()) buttons += refreshButton(layout, group) { showList(it, group, page, byHand) }
         if (byHand) buttons += layout.icon(PaperDialogButton(
             action("all"), light("${groupName("all")} ›", TRADE_COLOR),
             tooltip(dialogText("all", "hand.all-tooltip", "<#e8dfd2>Открыть книгу без фильтра по предмету.")),
@@ -226,7 +361,7 @@ object NpcContractsGui {
             held != null -> layout.panel(handSummary(held, entries.size))
             entries.isEmpty() -> layout.panel(dialogText(group, "catalog.empty",
                 "<#e8dfd2>Сейчас открытых заказов нет. Загляните позже."))
-            else -> catalogSummary(layout, group, entries)
+            else -> catalogSummary(layout, group, entries, plannedOffers(player, entries.map { it.view }, now).size)
         }
         val header = if (pages == 1) summary else PaperDialogBody(
             summary.text.append(Component.text("\n\n")).append(pageLabel(page)), BODY_WIDTH,
@@ -245,9 +380,8 @@ object NpcContractsGui {
         showDialog(player, paged) { showList(player, group, page, byHand) }
     }
 
-    private fun catalogSummary(layout: ContractBookLayout, group: String, entries: List<CatalogEntry>): PaperDialogBody {
+    private fun catalogSummary(layout: ContractBookLayout, group: String, entries: List<CatalogEntry>, ready: Int): PaperDialogBody {
         val stocked = entries.count { it.available >= it.view.minSubmissionQuantity }
-        val ready = entries.count { it.availability == ContractBookAvailability.READY }
         fun count(value: Int, color: TextColor) =
             light(value.toString(), if (value == 0) WARM_COLOR else color).decorate(TextDecoration.BOLD)
         return layout.facts(
@@ -316,9 +450,11 @@ object NpcContractsGui {
             .toList()
     }
 
+    internal fun buyerName(group: String): String = dialogPlain(group, "speaker", groupName(group), legacyPath = true)
+
     private fun orderLabel(layout: ContractBookLayout, entry: CatalogEntry): Component {
         val group = entry.view.contract.group
-        val buyer = dialogPlain(group, "speaker", groupName(group), legacyPath = true)
+        val buyer = buyerName(group)
         val end = if (entry.availability in INSPECT_ONLY) light("[Недоступно] ›", WHITE)
             else price(entry.view.playerPayoutMinorPerUnit).append(light("/шт. ›", WHITE))
         return layout.order(group, light(plainName(entry.view), WHITE), light(buyer, sourceColor(group)), end)
@@ -392,13 +528,22 @@ object NpcContractsGui {
         val location = if (!originAllowed) availabilityComponent(group, ContractBookAvailability.ORIGIN_REQUIRED) else dialogText(
             group, "detail.intro", "<#e8dfd2>Выберите количество ползунком. Точная выплата появится после проверки условий.",
         )
-        val purpose = dialogText(group, "detail.purpose", if (group == "food_orders")
-            "<#e8dfd2>В меню Матео выберите <#ffb277>«Сдать продукты»<#e8dfd2>." else "<#e8dfd2>Ресурсы для поселения.")
+        val purpose = if (group == "food_orders") mateoHint(layout)
+            else dialogText(group, "detail.purpose", "<#e8dfd2>Ресурсы для поселения.")
         val restriction = when (availability) {
             ContractBookAvailability.READY, ContractBookAvailability.ORIGIN_REQUIRED -> null
             else -> availabilityComponent(group, availability)
         }
         val buttons = mutableListOf<PaperDialogButton>()
+        if (availability == ContractBookAvailability.ORIGIN_REQUIRED || availability == ContractBookAvailability.ITEMS_MISSING) {
+            routeButton(player, layout, group, valid = {
+                val fresh = currentView(player, contractId)
+                fresh != null && fresh.contract.sameOrder(view.contract) &&
+                    fresh.playerPayoutMinorPerUnit == view.playerPayoutMinorPerUnit &&
+                    ContractBookAvailability.resolve(fresh, PaperContractItems.countMatching(player, fresh.contract.itemKey),
+                        originAllowed = false) == availability
+            }, refresh = { showDetail(player, browseGroup, contractId, selectedForReopen, offersChanged()) })?.let(buttons::add)
+        }
         if (availability == ContractBookAvailability.READY) buttons += layout.icon(PaperDialogButton(
             action("continue"),
             dialogText(group, "buttons.continue", "<#f4d87a>Проверить сдачу ›"),
@@ -432,7 +577,7 @@ object NpcContractsGui {
             title = layout.heading(title),
             externalTitle = title,
             body = listOf(layout.detail(rows, location, purpose, restriction, notice)),
-            numberInputs = if (selection.canSubmit && buttons.isNotEmpty()) listOf(PaperDialogNumberRangeInput(
+            numberInputs = if (selection.canSubmit && (canTrack || availability == ContractBookAvailability.READY)) listOf(PaperDialogNumberRangeInput(
                 id = QUANTITY_INPUT,
                 label = dialogText(group, "detail.quantity-label", "<#ffffff>Количество"),
                 start = selection.minimum.toFloat(),

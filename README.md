@@ -41,6 +41,20 @@ Disabling RedisEconomy immediately blocks new submissions, including quotes
 from open forms, before inventory removal. Reads remain available. Restoring
 payments requires a successful ArcContracts reload or restart with RedisEconomy enabled.
 
+`/arc contracts inventory` groups eligible stacks by buyer, with the amount
+each buyer can accept and an estimated payout. The main menu and the board
+inside the auction hall open the same view. The optional personal trail can
+follow a normal /spawn trip from Survival. Its short-lived Redis hint grants no
+access to goods or payment. The live NPC click is still required.
+
+At the desk, Shift-click or use **Положить всё подходящее** to stage items in
+the right-hand slots. A player-initiated close offers exactly the staged items.
+The paper receipt allows immediate submission without closing the window.
+**Забрать всё**, plugin-driven changes, disconnects and expired access return
+the goods. Overflow stays in the player's saved desk for withdrawal only.
+Each batch is quoted again on the leader and committed through the existing
+escrow coordinator. Prices and quotas can change while the desk is open.
+
 `/arc contracts hand` searches the current book for the main-hand item,
 including both species-specific and general raw fish orders. Browsing shows
 the buyer and personal unit price. It never grants access to a desk. At
@@ -55,6 +69,9 @@ horizontal position on first sight and keep that heading through later lines
 and head turns. Visitors on opposite sides have independent views. Personal greetings alternate with
 requests for one item at a time. The item model completes the sentence.
 A matching main-hand item lights up the tracked buyer for that viewer only.
+ARC supplies `arc-origin-api` 0.1.5 and owns the shared highlight service.
+Animated actors bind that highlight to the visible figure. A selected route
+takes priority over incidental matches in the viewer's hand.
 Changing slots, swapping hands or replacing the selected stack schedules
 one check on the next tick. A single item can identify the buyer even when
 the minimum batch is larger. The outline neither reserves stock nor authorizes
