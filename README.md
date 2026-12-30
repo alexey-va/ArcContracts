@@ -108,9 +108,11 @@ name, model, size and Spawn mark, including the original data on older catches.
 Survival trophies and decorations do not qualify. Each group uses one price
 and quota, separate from vanilla apples and cod. If ItemsAdder is missing,
 produce can be returned but cannot be sold.
-The two food_and_produce orders use an explicit list of registered dishes
-(`arc:prepared_food`) and ingredients (`arc:produce`). Stack components must
-match the installed prototype. Seeds, props and beverages do not qualify.
+Since 0.1.57, Mateo no longer buys dishes or ingredients from
+`food_and_produce`. Orders for `arc:prepared_food` and `arc:produce` disappear
+from the current board without redrawing the saved week. Their allocated
+budgets, payments, reservations and original item snapshots remain available
+for accounting and recovery. No other order inherits their slots.
 
 An explicit group count covering the whole catalog lets the leader extend an
 existing week. A higher configured weekly ceiling can fund those additions.

@@ -672,9 +672,12 @@ object ContractsManager {
         return ContractBookCatalog.fromSnapshots(repo?.allNow().orEmpty().mapNotNull { it.definitionSnapshot }, now)
     }
 
-    private fun frozenDefinition(definition: ResourceContractDefinition): ResourceContractDefinition =
-        repo?.getNow(ResourceContractRecord.stateId(definition.id, definition.windowStartsAt))?.definitionSnapshot
-            ?: definition
+    // Apply retirements to the actual policy for this window. Never edit the saved draw or its reservations.
+    private fun frozenDefinition(definition: ResourceContractDefinition): ResourceContractDefinition? {
+        val frozen = repo?.getNow(ResourceContractRecord.stateId(definition.id, definition.windowStartsAt))
+            ?.definitionSnapshot ?: definition
+        return frozen.takeUnless { isRetiredContractItem(it.itemKey) }
+    }
 
     /** Counts overlapping windows including retired catalog entries, never only visible orders. */
     private fun remainingWeeklyBudget(
@@ -1160,7 +1163,7 @@ object ContractsManager {
         val config = configRef.get() ?: return emptyList()
         val currentRepo = repo
         val previous = readViews
-        return currentDefinitions(config, now).map(::frozenDefinition).mapIndexed { index, definition ->
+        return currentDefinitions(config, now).mapNotNull(::frozenDefinition).mapIndexed { index, definition ->
             val record =
                 currentRepo?.getNow(ResourceContractRecord.stateId(definition.id, definition.windowStartsAt))
                     ?: ResourceContractRecord.empty(definition)
@@ -1806,7 +1809,9 @@ object ContractsManager {
         }
         definitions.forEach { definition ->
             val stateId = ResourceContractRecord.stateId(definition.id, definition.windowStartsAt)
-            if (repository.getNow(stateId) == null) repository.markDirty(ResourceContractRecord.empty(definition))
+            if (!isRetiredContractItem(definition.itemKey) && repository.getNow(stateId) == null) {
+                repository.markDirty(ResourceContractRecord.empty(definition))
+            }
         }
     }
 

@@ -59,37 +59,45 @@ internal fun withHarvest(paper: MockBukkitTestRuntime, block: () -> Unit) {
 
 class ContractFoodItemsTest {
     @Test
-    fun `prepared meals and ingredients need exact registered prototypes and never become their base food`() {
+    fun `retired food never becomes its vanilla base or a harvest even with a registered prototype`() {
         MockBukkitTestRuntime.open().use { paper ->
-            val loaf = crop(ContractKitchen.BREAD, 2).withType(Material.BREAD)
+            val loaf = crop("food_and_produce:bread_loaf", 2).withType(Material.BREAD)
             val cookie = crop("food_and_produce:apple_pie", 3).withType(Material.COOKIE)
             val flour = crop("food_and_produce:flour", 4).withType(Material.DRIED_KELP)
-            val crops = listOf("corn_cob", "rice", "lettuce", "onion", "pepper", "vanilla_pod").map {
+            val crops = listOf("corn_cob", "rice", "lettuce", "onion", "pepper", "vanilla_pod", "new_food").map {
                 crop("food_and_produce:$it").withType(Material.WHEAT)
             }
+            val goods = listOf(loaf, cookie, flour, crop("food_and_produce:strawberry")) + crops
             val player = paper.addPlayer("Baker")
-            (listOf(loaf, cookie, flour, ItemStack(Material.BREAD, 7), ItemStack(Material.WHEAT, 9)) + crops)
+            (goods + listOf(ItemStack(Material.BREAD, 7), ItemStack(Material.WHEAT, 9)))
                 .forEachIndexed(player.inventory::setItem)
             PaperContractItems.keyOf(loaf) shouldBe null
             withHarvest(paper) {
-                for (stack in listOf(loaf, cookie, flour) + crops) {
+                for (stack in goods) {
                     val id = requireNotNull(stack.itemMeta.persistentDataContainer.get(testId, PersistentDataType.STRING))
                     val proto = requireNotNull(CustomStack.getInstance(id))
                     every { proto.itemStack } returns stack.asOne()
+                    PaperContractItems.keyOf(stack) shouldBe null
+                    PaperContractItems.matches(stack, stack.type, stack.type.key.toString()) shouldBe false
+                    PaperContractItems.preview(id) shouldBe null
                 }
-                PaperContractItems.countMatching(player, ContractKitchen.PREPARED) shouldBe 5
-                PaperContractItems.countMatching(player, ContractKitchen.PRODUCE) shouldBe 10
+                for (key in listOf("arc:prepared_food", "arc:produce")) {
+                    PaperContractItems.countMatching(player, key) shouldBe 0
+                    PaperContractItems.available(key) shouldBe false
+                    PaperContractItems.matchesKey(key, key) shouldBe false
+                    PaperContractItems.preview(key) shouldBe null
+                    PaperContractItems.material(key) shouldBe null
+                }
+                PaperContractItems.countMatching(player, PaperContractItems.CUSTOM_HARVEST) shouldBe 0
                 PaperContractItems.countMatching(player, "minecraft:wheat") shouldBe 9
                 PaperContractItems.countMatching(player, "minecraft:bread") shouldBe 7
-                PaperContractItems.previewKey(cookie, PaperContractItems.keyOf(cookie)) shouldBe "food_and_produce:apple_pie"
-                PaperContractItems.preview(ContractKitchen.PREPARED) shouldBe loaf.asOne()
+                PaperContractItems.previewKey(cookie, PaperContractItems.keyOf(cookie)) shouldBe null
                 val changed = cookie.clone().apply { editMeta { it.customName(Component.text("Трофей")) } }
                 PaperContractItems.keyOf(changed) shouldBe null
                 for (id in listOf("apple_juice", "bread_loaf_copy", "pepper_seed", "plate")) {
                     PaperContractItems.keyOf(crop("food_and_produce:$id")) shouldBe null
                 }
                 harvestReady(false)
-                PaperContractItems.available(ContractKitchen.PREPARED) shouldBe false
                 PaperContractItems.keyOf(cookie) shouldBe null
                 PaperContractItems.keyOf(ItemStack(Material.COOKIE)) shouldBe "minecraft:cookie"
             }
@@ -134,7 +142,7 @@ class ContractFoodItemsTest {
                     PaperContractItems.keyOf(crop("customcrops:$it")) shouldBe null
                 }
                 PaperContractItems.keyOf(crop("other:tomato")) shouldBe null
-                PaperContractItems.keyOf(crop("food_and_produce:strawberry")) shouldBe ContractKitchen.PRODUCE
+                PaperContractItems.keyOf(crop("food_and_produce:strawberry")) shouldBe null
                 PaperContractItems.keyOf(imitation) shouldBe null
                 PaperContractItems.keyOf(renamed) shouldBe null
                 PaperContractItems.keyOf(blueberry.withType(Material.PAPER)) shouldBe null
@@ -149,6 +157,28 @@ class ContractFoodItemsTest {
                 PaperContractItems.preview("minecraft:coal") shouldBe ItemStack(Material.COAL)
                 PaperContractItems.keyOf(tomato) shouldBe null
                 PaperContractItems.keyOf(plain) shouldBe "minecraft:apple"
+            }
+        }
+    }
+
+    @Test
+    fun `a legacy tray and journal return exact old goods without registering their recipes`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            val player = paper.addPlayer("Return")
+            val meal = crop("food_and_produce:apple_pie", 4).withType(Material.COOKIE)
+            val berry = crop("food_and_produce:strawberry", 7)
+            val goods = listOf(meal, berry)
+            val oldTray = goods + List<ItemStack?>(7) { null }
+            player.persistentDataContainer.set(NamespacedKey("arc", "contract_desk_food_orders"),
+                PersistentDataType.BYTE_ARRAY, encodeContractDeskItems(oldTray))
+            val desk = ContractDeskStorage(player, "food_orders", { PaperContractItems.keyOf(it) != null },
+                PaperPlayerDataPersistence {})
+            desk.recover()
+            player.inventory.storageContents.filterNotNull() shouldBe goods
+            desk.snapshot().filterNotNull() shouldBe emptyList()
+            for ((key, stack) in listOf("arc:prepared_food" to meal, "arc:produce" to berry)) {
+                val old = EscrowedItemPayload.capture(key, stack.amount, stack.serializeAsBytes())
+                PaperContractItemPayloadCodec.restore(old) shouldBe stack
             }
         }
     }

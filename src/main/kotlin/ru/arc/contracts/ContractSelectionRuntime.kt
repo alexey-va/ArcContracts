@@ -86,7 +86,9 @@ class ContractSelectionRuntime(
         fun describe(plan: ContractSelectionPlan?) = plan?.let {
             mapOf("weekStartsAt" to it.weekStartsAt, "budgetMinor" to it.budgetMinor,
                 "allocatedMinor" to it.orders.sumOf { order -> order.budgetMinor },
-                "orders" to it.orders.map { order -> mapOf("id" to order.id, "group" to order.group, "reason" to it.reasons[order.id]) })
+                "orders" to it.orders.filterNot { order -> isRetiredContractItem(order.itemKey) }.map { order ->
+                    mapOf("id" to order.id, "group" to order.group, "reason" to it.reasons[order.id])
+                })
         }
         return mapOf("unavailable" to unavailable, "enabled" to cfg.selectionPolicy.enabled, "startsAt" to cfg.selectionPolicy.startsAt,
             "current" to describe(current), "previewOnly" to true, "nextPreview" to describe(preview))

@@ -73,7 +73,9 @@ object ContractSelectionPlanner {
         var remaining = budgetMinor - pinned.fold(0L) { total, order -> Math.addExact(total, order.budgetMinor) }
         require(remaining >= 0) { "Existing contract envelopes exceed selection budget" }
         val rotationKeys = HashMap<String, String>(eligible.size)
-        val ranked = eligible.filter { candidate -> pinned.none { it.id == candidate.id } }
+        val ranked = eligible.filter { candidate ->
+            !isRetiredContractItem(candidate.itemKey) && pinned.none { it.id == candidate.id }
+        }
             .sortedWith(compareBy<ResourceContractDefinition> { lastChosen[it.id] ?: Long.MIN_VALUE }
                 .thenByDescending { demand[it.id] == true }
                 .thenBy { order -> rotationKeys.getOrPut(order.id) { stableRotation(order.id, week) } }.thenBy { it.id })

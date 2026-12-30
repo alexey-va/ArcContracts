@@ -2,6 +2,10 @@ package ru.arc.contracts
 
 import java.util.Locale
 
+// Frozen weekly plans and receipts retain these keys. Only new sales and their listings are closed.
+internal fun isRetiredContractItem(itemKey: String): Boolean =
+    itemKey == "arc:prepared_food" || itemKey == "arc:produce"
+
 enum class ContractKind(val label: String) {
     RESOURCE("resource"),
     CRAFT("craft"),
@@ -325,7 +329,7 @@ object ResourceContractEngine {
         ) {
             return ContractSubmissionPlan.Rejected(SubmissionRejection.WINDOW_MISMATCH)
         }
-        if (state.status != ContractStatus.OPEN || !definition.isOpenAt(now)) {
+        if (isRetiredContractItem(definition.itemKey) || state.status != ContractStatus.OPEN || !definition.isOpenAt(now)) {
             return ContractSubmissionPlan.Rejected(SubmissionRejection.CONTRACT_NOT_OPEN)
         }
         if (requestedQuantity < definition.minSubmissionQuantity) {

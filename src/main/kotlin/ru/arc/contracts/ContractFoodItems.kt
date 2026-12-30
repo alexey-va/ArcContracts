@@ -45,9 +45,9 @@ internal object HarvestItems {
     fun ready() = ItemsAdder.areItemsLoaded()
 
     fun preview(id: String = "customcrops:tomato"): ItemStack? =
-        if (id in ids || ContractKitchen.group(id) != null) CustomStack.getInstance(id)?.itemStack?.asOne() else null
+        if (id in ids) CustomStack.getInstance(id)?.itemStack?.asOne() else null
 
-    fun model(stack: ItemStack): String? = CustomStack.byItemStack(stack)?.namespacedID?.takeIf { it in ids || ContractKitchen.group(it) != null }
+    fun model(stack: ItemStack): String? = CustomStack.byItemStack(stack)?.namespacedID?.takeIf { it in ids }
 
     private val ids = buildSet {
         for (crop in listOf("blueberry", "cabbage", "cherry", "chinese_cabbage", "corn", "eggplant",
@@ -61,9 +61,8 @@ internal object HarvestItems {
 
     fun order(stack: ItemStack): String? {
         val id = model(stack) ?: return null
-        val order = if (id in ids) PaperContractItems.CUSTOM_HARVEST else ContractKitchen.group(id) ?: return null
         // Match every component against the installed prototype, ignoring only the stack size.
-        return order.takeIf { stack.isSimilar(CustomStack.getInstance(id)?.itemStack ?: return null) }
+        return PaperContractItems.CUSTOM_HARVEST.takeIf { stack.isSimilar(CustomStack.getInstance(id)?.itemStack ?: return null) }
     }
 }
 

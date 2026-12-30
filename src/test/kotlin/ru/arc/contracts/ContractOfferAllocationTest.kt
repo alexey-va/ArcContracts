@@ -13,6 +13,35 @@ class ContractOfferAllocationTest {
     private val birch = "minecraft:birch_log"
 
     @Test
+    fun `mixed sale and quick fill at both buyers leave retired food in the bag`() {
+        MockBukkitTestRuntime.open().use { paper -> withHarvest(paper) {
+            val food = listOf(
+                order("food_prepared_food", "arc:prepared_food", 64, 300),
+                order("food_produce", "arc:produce", 64, 100),
+                order("harvest", PaperContractItems.CUSTOM_HARVEST, 64, 250),
+                order("bread", "minecraft:bread", 64, 125),
+            ).map { it.copy(contract = it.contract.copy(group = "food_orders")) }
+            val orders = food + order("guild", "minecraft:wheat", 64, 90)
+            val old = listOf(crop("food_and_produce:bread_loaf", 4).withType(Material.BREAD),
+                crop("food_and_produce:strawberry", 3), crop("food_and_produce:new_flour", 8).withType(Material.WHEAT))
+            val good = listOf(crop("customcrops:strawberry", 2), ItemStack(Material.BREAD, 5), ItemStack(Material.WHEAT, 7))
+            val mixed = old + good
+            val tray = List<ItemStack?>(4) { null }
+            broughtOrders(mixed, orders) shouldBe setOf("harvest", "bread", "guild")
+            val offers = ContractOfferPlanner.plan(mixed, orders, now)
+            offers.associate { it.view.contract.id to it.quantity } shouldBe mapOf("harvest" to 2, "bread" to 5, "guild" to 7)
+            offers.sumOf { it.payoutMinor } shouldBe 1_755L
+            for (group in listOf("food_orders", "guild_orders")) {
+                contractDeskFill(tray, old, orders, group, now).moved shouldBe 0
+                val filled = contractDeskFill(tray, mixed, orders, group, now)
+                filled.moved shouldBe 7
+                filled.inventory.take(old.size) shouldBe old
+                filled.tray.filterNotNull() shouldBe if (group == "food_orders") good.take(2) else good.takeLast(1)
+            }
+        } }
+    }
+
+    @Test
     fun `one fewer ingot at the forge leaves a full minimum for the bank`() {
         MockBukkitTestRuntime.open().use {
             val forge = order("forge", gold, 128, 1125, target = 667, dynamic = true)

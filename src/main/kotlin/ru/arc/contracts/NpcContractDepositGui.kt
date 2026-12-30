@@ -212,8 +212,6 @@ object NpcContractDepositGui : Listener {
                         text("custom-harvest", "<#e6fff3>Плоды с грядок любого качества. Семена не подходят.")
                     PaperContractItems.CUSTOM_CATCH ->
                         text("custom-catch", "<#e6fff3>Особый улов любого размера, от сардины до тунца.")
-                    ContractKitchen.PREPARED -> text("prepared", "<#e6fff3>Блюда, выпечка и сладости из рецептов сервера.")
-                    ContractKitchen.PRODUCE -> text("produce", "<#e6fff3>Фрукты, овощи и ингредиенты из рецептов сервера.")
                     ContractItemFamilies.LOGS -> text("logs", "<#e6fff3>Любая порода, включая обтёсанные брёвна и стебли.")
                     ContractItemFamilies.PLANKS -> text("planks", "<#e6fff3>Подходят любые доски, включая бамбуковые.")
                     ContractItemFamilies.WOOL -> text("wool", "<#e6fff3>Подходит шерсть любого цвета.")
@@ -342,8 +340,7 @@ object NpcContractDepositGui : Listener {
 
     private fun itemLabel(key: String?, stack: ItemStack, orders: List<ResourceContractPlayerView>): Component =
         when (key) {
-            PaperContractItems.CUSTOM_HARVEST, PaperContractItems.CUSTOM_CATCH,
-            ContractKitchen.PREPARED, ContractKitchen.PRODUCE ->
+            PaperContractItems.CUSTOM_HARVEST, PaperContractItems.CUSTOM_CATCH ->
                 orders.firstOrNull { it.contract.itemKey == key }?.let { Component.text(it.contract.displayName) }
                     ?: stack.effectiveName()
             null -> text("unknown-item", "<#e6fff3>Другие предметы")
